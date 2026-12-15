@@ -1,5 +1,6 @@
 import {
-  applyAction, blockers, belongsToDepartment, departments, hackathonStatuses, prepareState, taskStatuses, teamFor, unassignedParticipants,
+  applyAction, blockers, belongsToDepartment, canJoinProject, departments, hackathonsCategory,
+  lastSprintEnd, prepareState, projectCategories, sprintStatus, taskStatuses,
 } from './board.js'
 import { demoState, retiredDemoUserId } from './demo.js'
 
@@ -21,10 +22,8 @@ function readState() {
 let state = readState()
 const storedActorId = sessionStorage.getItem('dsc-actor')
 let actorId = state.users.some(person => person.id === storedActorId && !person.archived) ? storedActorId : 'alina'
-let section = 'project'
 let department = 'D&M'
 let projectId = 'club-analytics'
-let hackathonId = ''
 let scope = 'all'
 let noticeTimer
 
@@ -52,7 +51,6 @@ const dateRange = ({ start, end }) => `${formatDate(start)} — ${formatDate(end
 const firstName = id => user(id).name.split(' ')[0]
 const taskKey = (workspace, task) => `P${workspace.number}-${task.number}`
 const canManage = workspace => workspace.status !== 'done' && workspace.leadId === actorId
-const lineupEditable = hackathon => hackathon.status === 'open' && !hackathon.lineupLocked
 
 function avatar(id) {
   const person = user(id)
@@ -60,58 +58,55 @@ function avatar(id) {
 }
 
 function activeWorkspace() {
-  const id = section === 'project' ? projectId : hackathonId
-  return state.workspaces.find(item => item.id === id && item.kind === section)
+  return state.workspaces.find(item => item.id === projectId && item.kind === 'project')
 }
 
 function render() {
   const projects = state.workspaces.filter(item => item.kind === 'project' && item.department === department)
-  if (section === 'project' && !projects.some(item => item.id === projectId)) {
+  if (!projects.some(item => item.id === projectId)) {
     projectId = projects[0]?.id ?? ''
     scope = 'all'
   }
   const workspace = activeWorkspace()
-  navigation.innerHTML = [
-    ['project', 'Проекты', 'grid-icon'],
-    ['hackathon', 'Хакатоны', 'bolt-icon'],
-  ].map(([id, label, icon]) => `<button type="button" data-action="section" data-value="${id}" class="nav-button${section === id ? ' active' : ''}" ${section === id ? 'aria-current="page"' : ''}>
-    <span class="${icon}" aria-hidden="true"></span>${label}
-  </button>`).join('')
-  sidebar.innerHTML = section === 'project' ? `
-    <label class="sidebar-label" for="department">Департамент</label>
-    <select id="department">${departments.map(item => option(item, item, department)).join('')}</select>
+  navigation.innerHTML = '<div class="nav-button active"><span class="grid-icon" aria-hidden="true"></span>Проекты</div>'
+  sidebar.innerHTML = `
+    <label class="sidebar-label" for="department">Категория проектов</label>
+    <select id="department">${projectCategories.map(item => option(item, item, department)).join('')}</select>
     <div class="sidebar-heading"><span class="sidebar-label">Проекты</span>${button('<span aria-hidden="true">+</span><span class="sr-only">Создать проект</span>', 'createWorkspace', 'sidebar-add')}</div>
     <div class="project-list">${projects.map(item => `<button type="button" data-action="project" data-value="${item.id}" class="project-link${item.id === projectId ? ' active' : ''}" ${item.id === projectId ? 'aria-current="true"' : ''}><span aria-hidden="true"></span>${escape(item.name)}</button>`).join('')}</div>
-  ` : ''
+  `
   profile.innerHTML = `${avatar(actorId)}<div class="profile-picker">
     <div class="profile-caption"><label for="actor">Демо-профиль</label><span id="profile-department">${escape(user(actorId).department)}</span></div>
     <select id="actor" aria-describedby="profile-department">
       ${state.users.filter(person => !person.archived).map(person => option(person.id, person.name, actorId)).join('')}
     </select>
   </div>`
-  topbar.innerHTML = `<div class="breadcrumb">${section === 'project'
-    ? `<span>Проекты</span><span aria-hidden="true">/</span><span>${escape(department)}</span>${workspace ? `<span aria-hidden="true">/</span><strong>${escape(workspace.name)}</strong>` : ''}`
-    : workspace
-      ? `${button('Хакатоны', 'section', 'crumb-button', 'hackathon')}<span aria-hidden="true">/</span><strong>${escape(workspace.name)}</strong>`
-      : '<strong>Хакатоны</strong>'}</div>
-    ${section === 'project' || !workspace ? button('<span aria-hidden="true">+</span> ' + (section === 'project' ? 'Новый проект' : 'Новый хакатон'), 'createWorkspace', 'button secondary') : ''}`
+  topbar.innerHTML = `<div class="breadcrumb"><span>Проекты</span><span aria-hidden="true">/</span><span>${escape(department)}</span>
+    ${workspace ? `<span aria-hidden="true">/</span><strong>${escape(workspace.name)}</strong>` : ''}</div>
+    ${button('<span aria-hidden="true">+</span> Новый проект', 'createWorkspace', 'button secondary')}`
 
-  if (workspace) content.innerHTML = section === 'project' ? renderWorkspace(workspace) : renderHackathon(workspace)
-  else if (section === 'hackathon') content.innerHTML = renderHackathons()
-  else content.innerHTML = `<div class="page-heading"><div><h1>Проекты · ${escape(department)}</h1><p>В этом департаменте пока нет проектов.</p></div>
+  if (workspace) content.innerHTML = renderWorkspace(workspace)
+  else content.innerHTML = `<div class="page-heading"><div><h1>${escape(department)}</h1><p>В этой категории пока нет проектов.</p></div>
     ${button('+ Создать проект', 'createWorkspace', 'button primary')}</div>`
 }
 
 function renderWorkspace(workspace) {
-  const sprint = workspace.sprints.find(item => item.id === scope)
+  const sprints = [...workspace.sprints].sort((a, b) => a.start.localeCompare(b.start))
+  const sprint = sprints.find(item => item.id === scope)
+  const now = new Date()
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
+  const currentId = sprints.find(item => item.start <= today && item.end >= today)?.id
+  const activeStatus = sprint ? sprintStatus(sprint, today, currentId) : null
   const tasks = workspace.tasks.filter(task => scope === 'all' || (task.sprintId ?? 'direct') === scope)
   const done = tasks.filter(task => task.status === 'done').length
   const label = workspace.status === 'done' ? { name: 'Завершён', tone: 'gray' } : { name: 'Активный проект', tone: 'green' }
   const manager = canManage(workspace)
   return `<div class="page-heading">
     <div><span class="badge ${label.tone}"><span class="dot"></span>${label.name}</span>
+    ${workspace.department === hackathonsCategory ? '<span class="badge purple">Хакатон</span>' : ''}
     <h1>${escape(workspace.name)}</h1>${workspace.description ? `<p>${escape(workspace.description)}</p>` : ''}</div>
     <div class="actions">
+      ${workspace.leadId === actorId ? button('Редактировать проект', 'editWorkspace', 'button secondary') : ''}
       ${button('Команда', 'team', 'button secondary')}
       ${manager ? button('+ Новая задача', 'taskForm', 'button primary') : ''}
     </div>
@@ -119,12 +114,14 @@ function renderWorkspace(workspace) {
   <section class="board-section" aria-labelledby="board-title">
     <div class="board-toolbar">
       <div class="board-name"><h2 id="board-title">Доска задач</h2><span>${done} / ${tasks.length} выполнено</span></div>
-      <div class="actions">
-        <label class="sr-only" for="scope">Спринт</label>
-        <select id="scope" class="control">
+      <div class="actions board-controls">
+        <label class="sr-only" for="scope">Выбрать спринт</label>
+        <div class="sprint-menu">
+          <select id="scope" class="control ${activeStatus?.tone ?? ''}">
           ${option('all', 'Вся доска', scope)}${option('direct', 'Вне спринтов', scope)}
-          ${workspace.sprints.map(item => option(item.id, item.name, scope)).join('')}
-        </select>
+          ${sprints.map(item => option(item.id, `${item.name} · ${sprintStatus(item, today, currentId).name}`, scope)).join('')}
+          </select>
+        </div>
         ${manager ? button('+ Спринт', 'sprintForm', 'button secondary') : ''}
       </div>
     </div>
@@ -159,97 +156,6 @@ function renderTask(workspace, task) {
   </article>`
 }
 
-function participationButton(hackathon) {
-  if (!lineupEditable(hackathon)) return ''
-  const attending = hackathon.participantIds.includes(actorId)
-  return button(attending ? 'Отменить участие' : 'Буду участвовать', 'toggleParticipation',
-    'button ' + (attending ? 'secondary' : 'primary'), hackathon.id)
-}
-
-function renderHackathons() {
-  const hackathons = state.workspaces.filter(item => item.kind === 'hackathon')
-  return `<div class="page-heading"><div><h1>Хакатоны</h1><p>Открытые регистрации, текущие и завершённые события клуба.</p></div></div>
-    <div class="board hackathon-board">${hackathonStatuses.map(status => column(status,
-      hackathons.filter(item => item.status === status.id), renderHackathonCard, 'Здесь пока нет хакатонов')).join('')}</div>`
-}
-
-function renderHackathonCard(workspace) {
-  return `<article class="card event-card">
-    <div class="card-label"><span class="calendar-icon" aria-hidden="true"></span>${dateRange(workspace)}</div>
-    <h4>${button(escape(workspace.name), 'hackathon', 'card-title', workspace.id)}</h4>
-    ${workspace.description ? `<p>${escape(workspace.description)}</p>` : ''}
-    <div class="event-lineup">
-      <p>Участники · ${workspace.participantIds.length}</p>
-      ${workspace.teams.length ? `<ul class="event-team-preview">${workspace.teams.map(team => `<li>${escape(team.name)} <span>${team.memberIds.length}</span></li>`).join('')}</ul>` : '<p>Команды ещё не созданы</p>'}
-      ${workspace.participantIds.includes(actorId) ? '<span class="badge green">Вы участвуете</span>' : ''}
-    </div>
-    <div class="event-card-actions">${button('Смотреть команды', 'hackathon', 'button secondary', workspace.id)}
-      ${participationButton(workspace)}</div>
-  </article>`
-}
-
-function renderHackathon(hackathon) {
-  const label = hackathonStatuses.find(item => item.id === hackathon.status)
-  const attending = hackathon.participantIds.includes(actorId)
-  const editable = lineupEditable(hackathon)
-  const organizer = hackathon.leadId === actorId
-  const currentTeam = teamFor(hackathon, actorId)
-  const unassigned = unassignedParticipants(hackathon)
-  return `<div class="page-heading">
-    <div><span class="badge ${label.tone}"><span class="dot"></span>${label.name}</span>
-      <h1>${escape(hackathon.name)}</h1>
-      ${hackathon.description ? `<p>${escape(hackathon.description)}</p>` : ''}
-      <p class="event-date">${dateRange(hackathon)} · ${escape(hackathon.department)}</p>
-    </div>
-    <div class="actions">${participationButton(hackathon)}</div>
-  </div>
-  <section class="lineup" aria-labelledby="lineup-title">
-    <div class="board-toolbar">
-      <div class="board-name"><h2 id="lineup-title">Команды</h2><span>Участники · ${hackathon.participantIds.length}</span></div>
-      <div class="actions">
-        <span class="badge ${editable ? 'purple' : 'green'}"><span class="dot"></span>${editable ? 'Состав формируется' : 'Состав закреплён'}</span>
-        ${editable && (attending || organizer) ? button('+ Создать команду', 'hackathonTeamForm', 'button secondary') : ''}
-      </div>
-    </div>
-    ${hackathon.status === 'open' ? '<p class="lineup-note">Здесь клуб собирает команды. Регистрация на событие проходит у его организаторов.</p>' : ''}
-    ${attending ? `<p class="lineup-note"><span>${currentTeam ? `Ваша команда · ${escape(currentTeam.name)}` : 'Вы участвуете. Выберите команду.'}</span>
-      ${editable && currentTeam ? button('Выйти из команды', 'leaveHackathonTeam', 'text-button') : ''}</p>` : ''}
-    ${hackathon.teams.length ? `<div class="team-grid">${hackathon.teams.map(team => `<article class="card lineup-card">
-      <h3>${escape(team.name)}${team === currentTeam ? '<span class="badge purple">Ваша команда</span>' : ''}</h3>
-      ${team.memberIds.length ? participantList(team.memberIds) : '<p>Пока нет участников</p>'}
-      ${editable && attending && team !== currentTeam
-        ? button(currentTeam ? 'Перейти в команду' : 'Вступить в команду', 'joinHackathonTeam', 'button secondary', team.id) : ''}
-    </article>`).join('')}</div>` : '<p class="empty">Команды ещё не созданы</p>'}
-    ${unassigned.length ? `<div class="card unassigned"><h3>Без команды · ${unassigned.length}</h3>${participantList(unassigned)}</div>` : ''}
-    ${organizer && hackathon.status !== 'done' ? renderLineupControls(hackathon, unassigned.length) : ''}
-  </section>`
-}
-
-function participantList(ids) {
-  return `<ul class="team-list">${ids.map(id => `<li class="person">${avatar(id)}<span>${escape(user(id).name)}</span></li>`).join('')}</ul>`
-}
-
-function renderLineupControls(hackathon, unassignedCount) {
-  const editable = lineupEditable(hackathon)
-  const canLock = !unassignedCount && hackathon.teams.some(team => team.memberIds.length)
-  return `<div class="card lineup-controls">
-    <h3>Управление составом</h3>
-    ${editable && hackathon.participantIds.length && hackathon.teams.length ? `<form class="lineup-assignment" data-type="assignHackathonTeam">
-      ${field('Участник', `<select name="memberId">${memberOptions(hackathon.participantIds)}</select>`)}
-      ${field('Команда', `<select name="teamId">${hackathon.teams.map(team => option(team.id, team.name)).join('')}</select>`)}
-      <button class="button secondary">Назначить</button>
-    </form>` : ''}
-    ${editable && !canLock ? `<p>${unassignedCount ? 'Распределите участников без команды, чтобы закрепить состав.' : 'Добавьте участников хотя бы в одну команду, чтобы закрепить состав.'}</p>` : ''}
-    <div class="actions">
-      ${hackathon.status === 'running'
-        ? button('Завершить хакатон', 'confirmComplete', 'button secondary')
-        : `${editable ? (canLock ? button('Закрепить состав', 'lockLineup', 'button secondary') : '')
-          : button('Открыть состав для изменений', 'unlockLineup', 'button secondary')}
-        ${canLock ? button('Запустить хакатон', 'confirmStart', 'button primary') : ''}`}
-    </div>
-  </div>`
-}
-
 function openDialog(title, body) {
   dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">${escape(title)}</h2>
     ${button('<span aria-hidden="true">×</span><span class="sr-only">Закрыть</span>', 'close', 'close-button')}</div>
@@ -268,23 +174,52 @@ function form(type, fields, label = 'Создать') {
   </form>`
 }
 
-const nameField = () => field('Название', '<input name="name" required maxlength="100" autofocus>')
-const descriptionField = () => field('Описание · необязательно', '<textarea name="description" rows="3" maxlength="1000"></textarea>')
-const datesFields = () => `<div class="field-row">
-  ${field('Дата начала', '<input name="start" type="date" required>')}
-  ${field('Дата окончания', '<input name="end" type="date" required>')}
-</div>`
+const nameField = (name = '') => field('Название', `<input name="name" value="${escape(name)}" required maxlength="100" autofocus>`)
+const descriptionField = (description = '') => field('Описание · необязательно', `<textarea name="description" rows="3" maxlength="1000">${escape(description)}</textarea>`)
 const departmentLabel = person => departments.filter(item => belongsToDepartment(person, item)).join(' + ')
 const memberOptions = ids => ids.map(id => option(id, `${user(id).name} · ${departmentLabel(user(id))}`, actorId)).join('')
 
-function workspaceForm() {
-  const person = user(actorId)
-  const choices = section === 'project' ? departments.filter(item => belongsToDepartment(person, item)) : departments
-  const defaultDepartment = section === 'project' && choices.includes(department) ? department : person.department
-  openDialog(section === 'project' ? 'Новый проект' : 'Новый хакатон', form('createWorkspace',
-    nameField() + descriptionField() +
-    field('Департамент', `<select name="department">${choices.map(item => option(item, item, defaultDepartment)).join('')}</select>`) +
-    (section === 'hackathon' ? datesFields() : '')))
+function workspaceForm(workspace) {
+  const choices = workspace ? projectCategories : projectCategories.filter(item => canJoinProject(user(actorId), item))
+  const initialCategory = workspace?.department ?? (choices.includes(department) ? department : user(actorId).department)
+  openDialog(workspace ? 'Редактировать проект' : 'Новый проект', form(
+    workspace ? 'updateWorkspace' : 'createWorkspace',
+    nameField(workspace?.name) + descriptionField(workspace?.description) +
+    field('Категория проекта', `<select name="department" id="workspace-category">${choices.map(item => option(item, item, initialCategory)).join('')}</select>`) +
+    (workspace ? '<div id="move-project"></div>' : ''),
+    workspace ? 'Сохранить проект' : 'Создать',
+  ))
+}
+
+function renderProjectMove(workspace, category) {
+  const container = dialog.querySelector('#move-project')
+  if (!container) return
+  container.innerHTML = ''
+  if (workspace.department === category) return
+  const eligible = state.users.filter(person => canJoinProject(person, category))
+  const allowedIds = new Set(eligible.map(person => person.id))
+  const removed = workspace.memberIds.filter(id => !allowedIds.has(id))
+  if (!allowedIds.has(workspace.leadId)) {
+    container.innerHTML = field('Новый тимлид', `<select name="leadId" required>
+      <option selected disabled value="">Выберите тимлида</option>
+      ${memberOptions([...eligible].sort((a, b) => Number(workspace.memberIds.includes(b.id)) - Number(workspace.memberIds.includes(a.id))).map(person => person.id))}
+    </select>`)
+  }
+  if (removed.length) container.insertAdjacentHTML('beforeend', `<p class="blocked-note">
+    Из команды будут исключены ${removed.map(id => escape(user(id).name)).join(', ')}.
+    Их задачи перейдут тимлиду проекта. Их роли в спринтах будут сняты.
+  </p>`)
+}
+
+function sprintForm(workspace) {
+  const lastEnd = lastSprintEnd(workspace.sprints)
+  const dayAfterEnd = lastEnd ? new Date(new Date(lastEnd + 'T00:00:00Z').getTime() + 86_400_000) : null
+  const earliest = dayAfterEnd?.toISOString().split('T')[0]
+  const min = earliest?.length === 10 ? ` min="${earliest}"` : ''
+  openDialog('Новый спринт', form('createSprint', nameField() + `<div class="field-row">
+    ${field('Дата начала', `<input name="start" type="date" required${min}>`)}
+    ${field('Дата окончания', `<input name="end" type="date" required${min}>`)}
+  </div>${lastEnd ? `<p class="sprint-meta">Дата начала должна быть позже ${formatDate(lastEnd)}.</p>` : ''}`))
 }
 
 function taskForm(workspace) {
@@ -327,7 +262,7 @@ function taskDetail(workspace, id) {
 function renderTeam(workspace) {
   const manager = canManage(workspace)
   const available = state.users.filter(person =>
-    !person.archived && belongsToDepartment(person, workspace.department) && !workspace.memberIds.includes(person.id),
+    canJoinProject(person, workspace.department) && !workspace.memberIds.includes(person.id),
   ).map(person => person.id)
   const otherMembers = workspace.memberIds.filter(id => id !== workspace.leadId)
   openDialog('Команда', `
@@ -341,7 +276,7 @@ function renderTeam(workspace) {
           </select>
         </div>
         <button class="button primary">Добавить в команду</button>
-      </form>` : '<p class="description">Все участники департамента уже в команде проекта.</p>'}
+      </form>` : '<p class="description">Все доступные участники уже в команде проекта.</p>'}
     </section>` : ''}
     <ul class="team-list">${workspace.memberIds.map(id => `<li class="person">${avatar(id)}<div><span>${escape(user(id).name)}</span><small>${escape(departmentLabel(user(id)))}</small></div>
       <span class="badge gray">${id === workspace.leadId ? 'Тимлид' : 'Участник'}</span></li>`).join('')}</ul>
@@ -408,6 +343,9 @@ document.addEventListener('change', event => {
       actorId = value
       sessionStorage.setItem('dsc-actor', actorId)
       break
+    case 'workspace-category':
+      renderProjectMove(activeWorkspace(), value)
+      return
     case 'responsibility-member':
       fillResponsibility()
       return
@@ -424,39 +362,20 @@ document.addEventListener('click', event => {
   const { action, value } = target.dataset
   const workspace = activeWorkspace()
   switch (action) {
-    case 'section':
-      if (section !== value) scope = 'all'
-      section = value
-      if (section === 'hackathon') {
-        hackathonId = ''
-        scope = 'all'
-      }
-      break
     case 'project':
       projectId = value
       scope = 'all'
       break
-    case 'hackathon':
-      hackathonId = value
-      scope = 'all'
-      break
     case 'createWorkspace': return workspaceForm()
-    case 'hackathonTeamForm': {
-      const joining = workspace.participantIds.includes(actorId)
-      return openDialog('Новая команда', form('createHackathonTeam', nameField(), joining ? 'Создать и вступить' : 'Создать команду'))
-    }
+    case 'editWorkspace': return workspaceForm(workspace)
     case 'taskForm': return taskForm(workspace)
-    case 'sprintForm': return openDialog('Новый спринт', form('createSprint', nameField() + datesFields()))
+    case 'sprintForm': return sprintForm(workspace)
     case 'taskDetail': return taskDetail(workspace, value)
     case 'team': return renderTeam(workspace)
     case 'sprintTeam': return renderSprintTeam(workspace)
     case 'close': return dialog.close()
-    case 'confirmStart': return openDialog('Запустить хакатон?',
-      `<p class="description">Хакатон перейдёт в «Идут сейчас», составы команд будут закреплены до его окончания.</p>
-      <div class="dialog-actions">${button('Отмена', 'close', 'button secondary')}${button('Запустить', 'startHackathon', 'button primary')}</div>`)
-    case 'confirmComplete': return openDialog(section === 'hackathon' ? 'Завершить хакатон?' : 'Завершить проект?',
-      `<p class="description">${section === 'hackathon' ? 'Хакатон перейдёт в «Завершились». Составы команд будут доступны для просмотра.'
-        : 'После завершения доска, задачи и спринты будут доступны для просмотра.'}</p>
+    case 'confirmComplete': return openDialog('Завершить проект?',
+      `<p class="description">После завершения доска, задачи и спринты будут доступны для просмотра.</p>
       <div class="dialog-actions">${button('Отмена', 'close', 'button secondary')}${button('Завершить', 'completeWorkspace', 'button primary')}</div>`)
     case 'advanceTask': {
       const change = commit({ type: action, workspaceId: workspace.id, taskId: value })
@@ -464,29 +383,10 @@ document.addEventListener('click', event => {
       render()
       return taskDetail(activeWorkspace(), value)
     }
-    case 'toggleParticipation': {
-      const change = commit({ type: action, workspaceId: value })
-      if (!change) return
-      notify(change.result ? 'Вы в списке участников' : 'Участие отменено')
-      break
-    }
-    case 'joinHackathonTeam':
-    case 'leaveHackathonTeam':
-    case 'lockLineup':
-    case 'unlockLineup':
-      if (!commit({ type: action, workspaceId: workspace.id, teamId: value })) return
-      notify({
-        joinHackathonTeam: 'Команда обновлена',
-        leaveHackathonTeam: 'Вы вышли из команды',
-        lockLineup: 'Состав команд закреплён',
-        unlockLineup: 'Состав снова можно менять',
-      }[action])
-      break
-    case 'startHackathon':
     case 'completeWorkspace':
       if (!commit({ type: action, workspaceId: workspace.id })) return
       dialog.close()
-      notify(action === 'startHackathon' ? 'Хакатон начался' : 'Рабочая область завершена')
+      notify('Проект завершён')
       break
     default: return
   }
@@ -499,18 +399,15 @@ document.addEventListener('submit', event => {
   event.preventDefault()
   const data = new FormData(event.target)
   const change = commit({
-    ...Object.fromEntries(data), type, kind: section, workspaceId: activeWorkspace()?.id,
+    ...Object.fromEntries(data), type, workspaceId: activeWorkspace()?.id,
     dependencies: data.getAll('dependencies'),
     sprintId: type === 'setResponsibility' ? scope : data.get('sprintId'),
   })
   if (!change) return
-  if (type === 'createWorkspace') {
-    const workspace = change.result
-    if (section === 'project') {
-      department = workspace.department
-      projectId = workspace.id
-    } else hackathonId = workspace.id
-    scope = 'all'
+  if (type === 'createWorkspace' || type === 'updateWorkspace') {
+    department = change.result.department
+    projectId = change.result.id
+    if (type === 'createWorkspace') scope = 'all'
   }
   if (type === 'createSprint') scope = change.result.id
   if (type === 'createTask' && scope !== 'all') scope = change.result.sprintId ?? 'direct'

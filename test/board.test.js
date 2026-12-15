@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { applyAction, blockers, prepareState, teamFor, unassignedParticipants } from '../src/board.js'
+import { applyAction, blockers, prepareState, sprintStatus } from '../src/board.js'
 import { demoState } from '../src/demo.js'
 
 test('зависимость между задачами спринта и проекта разблокируется после сдачи обоих предшественников', () => {
@@ -33,45 +33,83 @@ test('спринт проверяет даты, а тимлид может на�
   assert.equal(act('alina', 'createTask', { ...task, sprintId: '' }).sprintId, null)
 })
 
-test('участники меняют команды до закрепления, а организатор распределяет людей и запускает хакатон', () => {
-  const state = demoState()
-  const workspace = state.workspaces.find(item => item.id === 'data-jam')
-  const act = (actor, type, fields) => applyAction(state, actor, { type, workspaceId: workspace.id, ...fields })
-  assert.throws(() => act('alina', 'lockLineup'), /без команды/)
-  assert.throws(() => act('max', 'startHackathon'), /организатору/)
-  assert.equal(act('alina', 'toggleParticipation'), true)
-  act('alina', 'joinHackathonTeam', { teamId: 'city-lab' })
-  act('alina', 'joinHackathonTeam', { teamId: 'urban-data' })
-  assert.equal(teamFor(workspace, 'alina').id, 'urban-data')
-  assert.deepEqual(workspace.teams[1].memberIds, ['lera'])
-  assert.equal(act('alina', 'toggleParticipation'), false)
-  assert.equal(teamFor(workspace, 'alina'), undefined)
-  assert.throws(() => act('max', 'assignHackathonTeam', { memberId: 'ivan', teamId: 'city-lab' }), /организатору/)
-  act('alina', 'assignHackathonTeam', { memberId: 'ivan', teamId: 'city-lab' })
-  assert.deepEqual(unassignedParticipants(workspace), [])
-  act('alina', 'lockLineup')
-  assert.throws(() => act('ivan', 'joinHackathonTeam', { teamId: 'urban-data' }), /закреплён/)
-  act('alina', 'unlockLineup')
-  act('ivan', 'joinHackathonTeam', { teamId: 'urban-data' })
-  act('alina', 'startHackathon')
-  assert.equal(workspace.lineupLocked, true)
-  assert.throws(() => act('alina', 'unlockLineup'), /начался/)
-  assert.throws(() => act('lera', 'toggleParticipation'), /закреплён/)
-  assert.throws(() => act('max', 'completeWorkspace'), /организатору/)
-  act('alina', 'completeWorkspace')
-  assert.equal(workspace.status, 'done')
-  assert.equal(teamFor(workspace, 'ivan').id, 'urban-data')
+test('прежний хакатон становится проектом с общей командой и доской', () => {
+  const state = prepareState({ workspaces: [{
+    id: 'legacy-hackathon', kind: 'hackathon', status: 'running', leadId: 'alina',
+    registrations: ['alina', 'ivan'], memberIds: ['alina', 'lera'], teams: [{ memberIds: ['max'] }],
+    tasks: [{ id: 'existing-task' }],
+  }] })
+  const [project] = state.workspaces
+  assert.equal(project.id, 'legacy-hackathon')
+  assert.equal(project.kind, 'project')
+  assert.equal(project.department, 'Хакатоны')
+  assert.equal(project.status, 'active')
+  assert.deepEqual(project.memberIds, ['alina', 'lera', 'ivan', 'max'])
+  assert.deepEqual(project.sprints, [])
+  assert.deepEqual(project.tasks, [{ id: 'existing-task' }])
 })
 
-test('прежние отметки регистрации сохраняются как участие', () => {
-  const state = prepareState({ workspaces: [{
-    kind: 'hackathon', status: 'open', registrations: ['alina', 'ivan'], memberIds: ['alina', 'lera'],
-  }] })
-  const [hackathon] = state.workspaces
-  assert.deepEqual(hackathon.participantIds, ['alina', 'ivan', 'lera'])
-  assert.deepEqual(unassignedParticipants(hackathon), ['ivan'])
-  assert.equal(hackathon.lineupLocked, false)
-  assert.equal(prepareState(state).workspaces[0].teams.length, 1)
+test('General и хакатоны используют общую доску и принимают людей из разных департаментов', () => {
+  const state = demoState()
+  const create = department => applyAction(state, 'alina', { type: 'createWorkspace', name: 'Тест', description: '', department })
+  for (const department of ['General', 'Хакатоны']) {
+    const project = create(department)
+    assert.equal(project.kind, 'project')
+    applyAction(state, 'alina', { type: 'addMember', workspaceId: project.id, memberId: 'daria' })
+    const task = applyAction(state, 'alina', {
+      type: 'createTask', workspaceId: project.id, name: 'Задача', description: '', assigneeId: 'daria', dependencies: [],
+    })
+    assert.equal(task.assigneeId, 'daria')
+  }
+  assert.throws(() => create('SMM'), /своём департаменте/)
+})
+
+test('тимлид может переименовать и перенести проект с сохранением задач и спринтов', () => {
+  const state = demoState()
+  const project = state.workspaces[0]
+  const update = (actor, department, leadId) => applyAction(state, actor, {
+    type: 'updateWorkspace', workspaceId: project.id, name: 'Смена департамента', description: 'Новое описание', department, leadId,
+  })
+  const original = structuredClone(project)
+  assert.throws(() => update('max', 'General'), /тимлиду/)
+  assert.throws(() => update('alina', 'PR', 'daria'), /нового тимлида/)
+  assert.deepEqual(project, original)
+  update('alina', 'General')
+  assert.deepEqual(project.memberIds, original.memberIds)
+  update('alina', 'PR', 'ivan')
+  assert.equal(project.department, 'PR')
+  assert.equal(project.name, 'Смена департамента')
+  assert.equal(project.description, 'Новое описание')
+  assert.equal(project.leadId, 'ivan')
+  assert.deepEqual(project.memberIds, ['ivan'])
+  assert.deepEqual(project.tasks, original.tasks.map(task => ({ ...task, assigneeId: 'ivan' })))
+  assert.deepEqual(project.sprints.map(sprint => sprint.id), original.sprints.map(sprint => sprint.id))
+})
+
+test('цвет спринта определяется по датам, включая дни начала и окончания', () => {
+  const sprint = { start: '2026-12-15', end: '2026-12-19' }
+  assert.equal(sprintStatus(sprint, '2026-12-14').tone, 'red')
+  assert.equal(sprintStatus(sprint, '2026-12-15').tone, 'yellow')
+  assert.equal(sprintStatus(sprint, '2026-12-19').tone, 'yellow')
+  assert.equal(sprintStatus(sprint, '2026-12-20').tone, 'green')
+  assert.equal(sprintStatus({ ...sprint, id: 'later' }, '2026-12-16', 'earlier').name, 'Пересекается с текущим')
+})
+
+test('новый спринт может начаться только после последней даты в расписании проекта', () => {
+  const state = demoState()
+  const project = state.workspaces[1]
+  project.sprints = [
+    { start: '2026-12-15', end: '2026-12-19' },
+    { start: '2026-12-01', end: '2026-12-06' },
+  ]
+  const create = start => applyAction(state, 'max', {
+    type: 'createSprint', workspaceId: project.id, name: 'Следующий спринт', start, end: '2026-12-24',
+  })
+  for (const date of ['2026-12-07', '2026-12-18', '2026-12-19']) {
+    assert.throws(() => create(date), /после окончания последнего спринта/)
+  }
+  assert.equal(project.sprints.length, 2)
+  assert.equal(create('2026-12-20').start, '2026-12-20')
 })
 
 test('к проекту можно добавить только участника его департамента, включая дополнительный DSC Lab', () => {

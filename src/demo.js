@@ -1,4 +1,4 @@
-import { labDepartment } from './board.js'
+import { generalCategory, hackathonsCategory, labDepartment } from './board.js'
 
 export const retiredDemoUserId = 'kirill'
 
@@ -35,31 +35,25 @@ function task(number, name, description, assigneeId, status, dueOffset, sprintId
   }
 }
 
-function workspace(number, id, kind, department, name, description, leadId, options) {
-  return { number, id, kind, department, name, description, leadId, memberIds: [leadId], sprints: [], tasks: [], ...options }
-}
-
-function hackathon(number, id, name, description, leadId, status, start, end, teams, unassigned = []) {
-  return {
-    number, id, name, description, leadId, status, kind: 'hackathon', department: 'EVENTS',
-    start: dateFromToday(start), end: dateFromToday(end),
-    teams, participantIds: [...teams.flatMap(team => team.memberIds), ...unassigned], lineupLocked: status !== 'open',
-  }
+function workspace(number, id, department, name, description, leadId, options) {
+  return { number, id, kind: 'project', department, name, description, leadId, memberIds: [leadId], sprints: [], tasks: [], ...options }
 }
 
 export function demoState() {
   return {
     users,
     workspaces: [
-      workspace(1, 'club-analytics', 'project', 'D&M', 'Аналитика клуба', 'Исследуем активность участников и собираем дашборд для команды клуба.', 'alina', {
+      workspace(1, 'club-analytics', 'D&M', 'Аналитика клуба', 'Исследуем активность участников и собираем дашборд для команды клуба.', 'alina', {
         status: 'active',
         memberIds: ['alina', 'max', 'pavel', 'nina'],
         sprints: [
+          { id: 'sprint-0', name: 'Спринт 0 · Планирование', start: dateFromToday(-18), end: dateFromToday(-5), responsibilities: {} },
           { id: 'sprint-1', name: 'Спринт 1 · Подготовка данных', start: dateFromToday(-4), end: dateFromToday(9), responsibilities: {
             alina: { role: 'Тимлид', area: 'Требования и метрики' },
             max: { role: 'Аналитик', area: 'Очистка данных' },
             nina: { role: 'Исследователь', area: 'Результаты опроса' },
           } },
+          { id: 'sprint-2', name: 'Спринт 2 · Дашборд', start: dateFromToday(10), end: dateFromToday(23), responsibilities: {} },
         ],
         tasks: [
           task(6, 'Собрать список метрик', 'Согласовать показатели посещаемости и активности участников.', 'alina', 'todo', 3, 'sprint-1'),
@@ -70,21 +64,22 @@ export function demoState() {
           task(3, 'Описать структуру датасета', 'Добавить описания полей и типы значений.', 'alina', 'done', -1, null),
         ],
       }),
-      workspace(2, 'ml-library', 'project', 'D&M', 'ML-библиотека', 'Подборка учебных ноутбуков для участников клуба.', 'max', { status: 'active', memberIds: ['max', 'alina'] }),
-      workspace(3, 'events', 'project', 'EVENTS', 'Открытые лекции', 'Планируем встречи с практиками и исследователями.', 'lera', { status: 'active' }),
-      hackathon(4, 'data-jam', 'Data Jam', 'Решаем задачи на открытых городских данных.', 'alina', 'open', 8, 10, [
-        { id: 'urban-data', name: 'Urban Data', memberIds: ['max'] },
-        { id: 'city-lab', name: 'City Lab', memberIds: ['lera'] },
-      ], ['ivan']),
-      hackathon(5, 'ml-sprint', 'ML Sprint', 'За выходные собираем модели для классификации текстов.', 'max', 'running', -1, 1, [
-        { id: 'tensor', name: 'Tensor', memberIds: ['alina', 'max'] },
-        { id: 'baseline', name: 'Baseline', memberIds: ['lera', 'ivan'] },
-      ]),
-      hackathon(6, 'club-challenge', 'Club Challenge', 'Командный хакатон по анализу данных клуба.', 'lera', 'done', -19, -17, [
-        { id: 'data-club', name: 'Data Club', memberIds: ['lera', 'ivan'] },
-      ]),
-      workspace(7, 'lab-experiments', 'project', labDepartment, 'Эксперименты DSC Lab', 'Проверяем идеи для клубных проектов.', 'alina', {
+      workspace(2, 'ml-library', 'D&M', 'ML-библиотека', 'Подборка учебных ноутбуков для участников клуба.', 'max', { status: 'active', memberIds: ['max', 'alina'] }),
+      workspace(3, 'events', 'EVENTS', 'Открытые лекции', 'Планируем встречи с практиками и исследователями.', 'lera', { status: 'active' }),
+      workspace(4, 'data-jam', hackathonsCategory, 'Data Jam', 'Решаем задачи на открытых городских данных.', 'alina', {
+        status: 'active', memberIds: ['alina', 'max', 'lera', 'ivan'],
+      }),
+      workspace(5, 'ml-sprint', hackathonsCategory, 'ML Sprint', 'За выходные собираем модели для классификации текстов.', 'max', {
+        status: 'active', memberIds: ['max', 'alina', 'lera', 'ivan'],
+      }),
+      workspace(6, 'club-challenge', hackathonsCategory, 'Club Challenge', 'Командный хакатон по анализу данных клуба.', 'lera', {
+        status: 'done', memberIds: ['lera', 'ivan'],
+      }),
+      workspace(7, 'lab-experiments', labDepartment, 'Эксперименты DSC Lab', 'Проверяем идеи для клубных проектов.', 'alina', {
         status: 'active', memberIds: ['alina', 'lera'],
+      }),
+      workspace(8, 'club-showcase', generalCategory, 'День клуба', 'Готовим общую презентацию проектов и встречу участников.', 'lera', {
+        status: 'active', memberIds: ['lera', 'ivan', 'daria', 'max'],
       }),
     ],
   }

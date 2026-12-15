@@ -1,9 +1,33 @@
 export const labDepartment = 'DSC Lab'
 export const departments = ['EVENTS', 'PR', 'SMM', 'D&M', labDepartment]
+export const hackathonsCategory = 'Хакатоны'
+export const generalCategory = 'General'
+export const projectCategories = [...departments, hackathonsCategory, generalCategory]
 const previousDepartmentNames = new Set(['D&N', 'DNM'])
 
 export function belongsToDepartment(person, department) {
   return department === labDepartment ? person.inLab === true : person.department === department
+}
+
+export function canJoinProject(person, category) {
+  return !person.archived && (category === generalCategory || category === hackathonsCategory || belongsToDepartment(person, category))
+}
+
+const sprintStatuses = {
+  current: { name: 'Текущий', tone: 'yellow' },
+  past: { name: 'Завершён', tone: 'green' },
+  future: { name: 'Предстоящий', tone: 'red' },
+  overlap: { name: 'Пересекается с текущим', tone: 'red' },
+}
+
+export function sprintStatus(sprint, today, currentId = sprint.id) {
+  if (sprint.end < today) return sprintStatuses.past
+  if (sprint.start > today) return sprintStatuses.future
+  return sprint.id === currentId ? sprintStatuses.current : sprintStatuses.overlap
+}
+
+export function lastSprintEnd(sprints) {
+  return sprints.reduce((latest, sprint) => sprint.end > latest ? sprint.end : latest, '')
 }
 
 export const taskStatuses = [
@@ -12,17 +36,9 @@ export const taskStatuses = [
   { id: 'done', name: 'Выполнено', tone: 'green' },
 ]
 
-export const hackathonStatuses = [
-  { id: 'open', name: 'Открыта регистрация', tone: 'purple' },
-  { id: 'running', name: 'Идут сейчас', tone: 'orange' },
-  { id: 'done', name: 'Завершились', tone: 'green' },
-]
-
-function reconcileDevelopmentTeam(project, eligibleIds) {
+function reconcileProjectTeam(project, eligibleIds, leadId) {
   const memberIds = project.memberIds.filter(id => eligibleIds.includes(id))
-  if (!memberIds.length && !eligibleIds.length) return
-
-  if (!eligibleIds.includes(project.leadId)) project.leadId = memberIds[0] ?? eligibleIds[0]
+  project.leadId = leadId
   if (!memberIds.includes(project.leadId)) memberIds.unshift(project.leadId)
   project.memberIds = memberIds
 
@@ -31,7 +47,7 @@ function reconcileDevelopmentTeam(project, eligibleIds) {
   }
   for (const sprint of project.sprints ?? []) {
     sprint.responsibilities = Object.fromEntries(
-      Object.entries(sprint.responsibilities).filter(([id]) => memberIds.includes(id)),
+      Object.entries(sprint.responsibilities ?? {}).filter(([id]) => memberIds.includes(id)),
     )
   }
 }
@@ -44,22 +60,24 @@ export function prepareState(state) {
   const developmentIds = users.filter(person => person.department === 'D&M' && !person.archived).map(person => person.id)
   for (const workspace of state.workspaces) {
     if (previousDepartmentNames.has(workspace.department)) workspace.department = 'D&M'
-    if (workspace.kind === 'project' && workspace.department === 'D&M') reconcileDevelopmentTeam(workspace, developmentIds)
-    if (workspace.kind !== 'hackathon' || workspace.teams) continue
-    const formerTeam = workspace.memberIds?.length > 1 ? [...workspace.memberIds] : []
-    workspace.participantIds = [...new Set([...(workspace.registrations ?? []), ...formerTeam])]
-    workspace.teams = formerTeam.length ? [{ id: 'existing-team', name: 'Основная команда', memberIds: formerTeam }] : []
-    workspace.lineupLocked = workspace.status !== 'open'
+    if (workspace.kind === 'hackathon') {
+      workspace.kind = 'project'
+      workspace.department = hackathonsCategory
+      workspace.status = workspace.status === 'done' ? 'done' : 'active'
+      workspace.memberIds = [...new Set([
+        workspace.leadId, ...(workspace.memberIds ?? []), ...(workspace.participantIds ?? []),
+        ...(workspace.registrations ?? []), ...(workspace.teams ?? []).flatMap(team => team.memberIds),
+      ].filter(Boolean))]
+      workspace.tasks ??= []
+      workspace.sprints ??= []
+    }
+    if (workspace.kind === 'project' && workspace.department === 'D&M' && developmentIds.length) {
+      const currentLead = developmentIds.includes(workspace.leadId) ? workspace.leadId : null
+      const leadId = currentLead ?? workspace.memberIds.find(id => developmentIds.includes(id)) ?? developmentIds[0]
+      reconcileProjectTeam(workspace, developmentIds, leadId)
+    }
   }
   return state
-}
-
-export function teamFor(hackathon, userId) {
-  return hackathon.teams.find(team => team.memberIds.includes(userId))
-}
-
-export function unassignedParticipants(hackathon) {
-  return hackathon.participantIds.filter(id => !teamFor(hackathon, id))
 }
 
 function requireRule(condition, message) {
@@ -87,115 +105,48 @@ export function blockers(workspace, task) {
     .filter(item => item && item.status !== 'done')
 }
 
-function moveParticipant(hackathon, participantId, target) {
-  const previous = teamFor(hackathon, participantId)
-  if (previous === target) return
-  if (previous) previous.memberIds = previous.memberIds.filter(id => id !== participantId)
-  if (target) target.memberIds.push(participantId)
-}
-
-function applyHackathonAction(hackathon, actorId, action) {
-  const organizer = hackathon.leadId === actorId
-  const open = hackathon.status === 'open'
-  const attending = hackathon.participantIds.includes(actorId)
-  switch (action.type) {
-    case 'lockLineup':
-    case 'unlockLineup':
-    case 'startHackathon':
-      requireRule(organizer, 'Это действие доступно организатору.')
-      requireRule(open, 'Хакатон уже начался.')
-      if (action.type === 'unlockLineup') {
-        hackathon.lineupLocked = false
-        return hackathon
-      }
-      requireRule(!unassignedParticipants(hackathon).length, 'Сначала распределите участников без команды.')
-      requireRule(hackathon.teams.some(team => team.memberIds.length), 'Добавьте участников хотя бы в одну команду.')
-      hackathon.lineupLocked = true
-      if (action.type === 'startHackathon') {
-        hackathon.teams = hackathon.teams.filter(team => team.memberIds.length)
-        hackathon.status = 'running'
-      }
-      return hackathon
-    case 'completeWorkspace':
-      requireRule(organizer, 'Это действие доступно организатору.')
-      requireRule(hackathon.status === 'running', 'Сначала запустите хакатон.')
-      hackathon.status = 'done'
-      return hackathon
-    case 'toggleParticipation':
-    case 'createHackathonTeam':
-    case 'joinHackathonTeam':
-    case 'assignHackathonTeam':
-    case 'leaveHackathonTeam':
-      requireRule(open && !hackathon.lineupLocked, 'Состав команд закреплён.')
-      break
-    default:
-      throw new Error('В хакатоне доступны команды и список участников.')
-  }
-  if (action.type === 'toggleParticipation') {
-    if (attending) {
-      moveParticipant(hackathon, actorId)
-      hackathon.participantIds = hackathon.participantIds.filter(id => id !== actorId)
-    } else hackathon.participantIds.push(actorId)
-    return !attending
-  }
-  if (action.type === 'createHackathonTeam') {
-    requireRule(attending || organizer, 'Сначала отметьте, что будете участвовать.')
-    const name = requiredText(action.name, 'Укажите название команды.')
-    requireRule(!hackathon.teams.some(team => team.name.toLocaleLowerCase('ru') === name.toLocaleLowerCase('ru')), 'Команда с таким названием уже есть.')
-    const team = { id: crypto.randomUUID(), name, memberIds: [] }
-    hackathon.teams.push(team)
-    if (attending) moveParticipant(hackathon, actorId, team)
-    return team
-  }
-  if (action.type === 'leaveHackathonTeam') {
-    moveParticipant(hackathon, actorId)
-    return hackathon
-  }
-  const team = hackathon.teams.find(item => item.id === action.teamId)
-  requireRule(team, 'Выберите команду.')
-  if (action.type === 'assignHackathonTeam') {
-    requireRule(organizer, 'Это действие доступно организатору.')
-    requireRule(hackathon.participantIds.includes(action.memberId), 'Выберите участника хакатона.')
-    moveParticipant(hackathon, action.memberId, team)
-  } else {
-    requireRule(attending, 'Сначала отметьте, что будете участвовать.')
-    moveParticipant(hackathon, actorId, team)
-  }
-  return hackathon
-}
-
 export function applyAction(state, actorId, action) {
   const actor = state.users.find(user => user.id === actorId)
   requireRule(actor && !actor.archived, 'Выберите участника клуба.')
   const { type, workspaceId, name, start, end } = action
 
   if (type === 'createWorkspace') {
-    requireRule(['project', 'hackathon'].includes(action.kind), 'Выберите тип рабочей области.')
-    requireRule(departments.includes(action.department), 'Выберите департамент.')
-    if (action.kind === 'project') {
-      requireRule(belongsToDepartment(actor, action.department), 'Проект можно создать в своём департаменте.')
-    }
+    requireRule(projectCategories.includes(action.department), 'Выберите категорию проекта.')
+    requireRule(canJoinProject(actor, action.department), 'Проект можно создать в своём департаменте или общей категории.')
     const workspace = {
       id: crypto.randomUUID(),
       number: Math.max(0, ...state.workspaces.map(item => item.number)) + 1,
-      kind: action.kind,
+      kind: 'project',
       department: action.department,
       name: requiredText(name, 'Укажите название.'),
       description: action.description.trim(),
       leadId: actorId,
+      status: 'active',
+      memberIds: [actorId],
+      sprints: [],
+      tasks: [],
     }
-    if (action.kind === 'hackathon') {
-      validateDates(start, end)
-      Object.assign(workspace, { start, end, status: 'open', participantIds: [], teams: [], lineupLocked: false })
-    } else Object.assign(workspace, { status: 'active', memberIds: [actorId], sprints: [], tasks: [] })
     state.workspaces.push(workspace)
     return workspace
   }
 
   const workspace = state.workspaces.find(item => item.id === workspaceId)
   requireRule(workspace, 'Рабочая область не найдена.')
+  if (type === 'updateWorkspace') {
+    requireRule(workspace.leadId === actorId, 'Это действие доступно тимлиду.')
+    requireRule(projectCategories.includes(action.department), 'Выберите категорию проекта.')
+    const updatedName = requiredText(name, 'Укажите название.')
+    const description = action.description.trim()
+    if (action.department !== workspace.department) {
+      const eligibleIds = state.users.filter(person => canJoinProject(person, action.department)).map(person => person.id)
+      const leadId = eligibleIds.includes(actorId) ? actorId : action.leadId
+      requireRule(eligibleIds.includes(leadId), 'Выберите нового тимлида из департамента проекта.')
+      reconcileProjectTeam(workspace, eligibleIds, leadId)
+    }
+    Object.assign(workspace, { name: updatedName, description, department: action.department })
+    return workspace
+  }
   requireRule(workspace.status !== 'done', 'Рабочая область уже завершена.')
-  if (workspace.kind === 'hackathon') return applyHackathonAction(workspace, actorId, action)
 
   if (type === 'advanceTask') {
     const task = workspace.tasks.find(item => item.id === action.taskId)
@@ -212,7 +163,7 @@ export function applyAction(state, actorId, action) {
       const person = state.users.find(user => user.id === action.memberId)
       requireRule(person && !person.archived, 'Участник не найден.')
       requireRule(!workspace.memberIds.includes(action.memberId), 'Участник уже в команде.')
-      requireRule(belongsToDepartment(person, workspace.department), 'В команду можно добавить только участника департамента проекта.')
+      requireRule(canJoinProject(person, workspace.department), 'В команду можно добавить только участника департамента проекта.')
       workspace.memberIds.push(action.memberId)
       break
     }
@@ -227,6 +178,7 @@ export function applyAction(state, actorId, action) {
     }
     case 'createSprint': {
       validateDates(start, end)
+      requireRule(start > lastSprintEnd(workspace.sprints), 'Новый спринт должен начаться после окончания последнего спринта.')
       const sprint = { id: crypto.randomUUID(), name: requiredText(name, 'Укажите название спринта.'), start, end, responsibilities: {} }
       workspace.sprints.push(sprint)
       return sprint
