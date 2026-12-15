@@ -1,19 +1,26 @@
 import {
-  applyAction, blockers, departments, hackathonStatuses, prepareState, taskStatuses, teamFor, unassignedParticipants,
+  applyAction, blockers, belongsToDepartment, departments, hackathonStatuses, prepareState, taskStatuses, teamFor, unassignedParticipants,
 } from './board.js'
-import { demoState } from './demo.js'
+import { demoState, retiredDemoUserId } from './demo.js'
 
 const storageKey = 'dsc-boards-v1'
 const initialState = demoState()
 function readState() {
   const saved = JSON.parse(localStorage.getItem(storageKey))
   if (!saved) return structuredClone(initialState)
-  saved.users.push(...initialState.users.filter(person => !saved.users.some(existing => existing.id === person.id)))
+  for (const person of initialState.users) {
+    const existing = saved.users.find(user => user.id === person.id)
+    if (existing) existing.inLab ??= person.inLab
+    else saved.users.push(person)
+  }
+  const retired = saved.users.find(person => person.id === retiredDemoUserId)
+  if (retired) retired.archived = true
   return prepareState(saved)
 }
 
 let state = readState()
-let actorId = sessionStorage.getItem('dsc-actor') ?? 'alina'
+const storedActorId = sessionStorage.getItem('dsc-actor')
+let actorId = state.users.some(person => person.id === storedActorId && !person.archived) ? storedActorId : 'alina'
 let section = 'project'
 let department = 'D&M'
 let projectId = 'club-analytics'
@@ -76,9 +83,12 @@ function render() {
     <div class="sidebar-heading"><span class="sidebar-label">Проекты</span>${button('<span aria-hidden="true">+</span><span class="sr-only">Создать проект</span>', 'createWorkspace', 'sidebar-add')}</div>
     <div class="project-list">${projects.map(item => `<button type="button" data-action="project" data-value="${item.id}" class="project-link${item.id === projectId ? ' active' : ''}" ${item.id === projectId ? 'aria-current="true"' : ''}><span aria-hidden="true"></span>${escape(item.name)}</button>`).join('')}</div>
   ` : ''
-  profile.innerHTML = `${avatar(actorId)}<label><span>Демо-профиль</span><select id="actor" aria-label="Демо-профиль">
-    ${state.users.map(person => option(person.id, person.name, actorId)).join('')}
-  </select></label>`
+  profile.innerHTML = `${avatar(actorId)}<div class="profile-picker">
+    <div class="profile-caption"><label for="actor">Демо-профиль</label><span id="profile-department">${escape(user(actorId).department)}</span></div>
+    <select id="actor" aria-describedby="profile-department">
+      ${state.users.filter(person => !person.archived).map(person => option(person.id, person.name, actorId)).join('')}
+    </select>
+  </div>`
   topbar.innerHTML = `<div class="breadcrumb">${section === 'project'
     ? `<span>Проекты</span><span aria-hidden="true">/</span><span>${escape(department)}</span>${workspace ? `<span aria-hidden="true">/</span><strong>${escape(workspace.name)}</strong>` : ''}`
     : workspace
@@ -264,12 +274,16 @@ const datesFields = () => `<div class="field-row">
   ${field('Дата начала', '<input name="start" type="date" required>')}
   ${field('Дата окончания', '<input name="end" type="date" required>')}
 </div>`
-const memberOptions = ids => ids.map(id => option(id, `${user(id).name} · ${user(id).department}`, actorId)).join('')
+const departmentLabel = person => departments.filter(item => belongsToDepartment(person, item)).join(' + ')
+const memberOptions = ids => ids.map(id => option(id, `${user(id).name} · ${departmentLabel(user(id))}`, actorId)).join('')
 
 function workspaceForm() {
+  const person = user(actorId)
+  const choices = section === 'project' ? departments.filter(item => belongsToDepartment(person, item)) : departments
+  const defaultDepartment = section === 'project' && choices.includes(department) ? department : person.department
   openDialog(section === 'project' ? 'Новый проект' : 'Новый хакатон', form('createWorkspace',
     nameField() + descriptionField() +
-    field('Департамент', `<select name="department">${departments.map(item => option(item, item, section === 'project' ? department : user(actorId).department)).join('')}</select>`) +
+    field('Департамент', `<select name="department">${choices.map(item => option(item, item, defaultDepartment)).join('')}</select>`) +
     (section === 'hackathon' ? datesFields() : '')))
 }
 
@@ -312,22 +326,24 @@ function taskDetail(workspace, id) {
 
 function renderTeam(workspace) {
   const manager = canManage(workspace)
-  const available = state.users.filter(person => !workspace.memberIds.includes(person.id)).map(person => person.id)
+  const available = state.users.filter(person =>
+    !person.archived && belongsToDepartment(person, workspace.department) && !workspace.memberIds.includes(person.id),
+  ).map(person => person.id)
   const otherMembers = workspace.memberIds.filter(id => id !== workspace.leadId)
   openDialog('Команда', `
     ${manager ? `<section class="project-team-add" aria-labelledby="add-member-title">
       <h3 id="add-member-title">Добавить участника</h3>
       ${available.length ? `<form class="inline-form" data-type="addMember">
-        <div class="field"><label for="project-member">Участник клуба</label>
+        <div class="field"><label for="project-member">Участник · ${escape(workspace.department)}</label>
           <select name="memberId" id="project-member" required>
             <option value="" selected disabled>Выберите участника</option>
             ${memberOptions(available)}
           </select>
         </div>
         <button class="button primary">Добавить в команду</button>
-      </form>` : '<p class="description">Все участники клуба уже в команде проекта.</p>'}
+      </form>` : '<p class="description">Все участники департамента уже в команде проекта.</p>'}
     </section>` : ''}
-    <ul class="team-list">${workspace.memberIds.map(id => `<li class="person">${avatar(id)}<span>${escape(user(id).name)}</span>
+    <ul class="team-list">${workspace.memberIds.map(id => `<li class="person">${avatar(id)}<div><span>${escape(user(id).name)}</span><small>${escape(departmentLabel(user(id)))}</small></div>
       <span class="badge gray">${id === workspace.leadId ? 'Тимлид' : 'Участник'}</span></li>`).join('')}</ul>
     ${manager && otherMembers.length ? `<form class="inline-form" data-type="transferLead">
       ${field('Передать роль тимлида', `<select name="memberId">${memberOptions(otherMembers)}</select>`)}

@@ -100,8 +100,9 @@ nav { display: grid; gap: 5px; }
 .project-link.active { background: #2c2442; color: #e6d9ff; }
 .project-link.active > span { background: #bcabff; }
 .profile { margin-top: auto; padding-top: 24px; display: flex; gap: 9px; align-items: center; }
-.profile label { min-width: 0; }
-.profile label > span { display: block; color: #b0a8c6; font-size: .7rem; }
+.profile-picker { min-width: 0; }
+.profile-caption { display: flex; align-items: baseline; gap: 7px; color: #b0a8c6; font-size: .7rem; white-space: nowrap; }
+.profile-caption span { color: #cec4e1b3; font-size: .65rem; }
 .profile select { width: 100%; color: #f5efff; background: var(--sidebar); border: 0; padding: 3px 0; font-size: .79rem; }
 
 .topbar {

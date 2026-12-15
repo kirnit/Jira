@@ -1,4 +1,10 @@
-export const departments = ['EVENTS', 'PR', 'SMM', 'D&M']
+export const labDepartment = 'DSC Lab'
+export const departments = ['EVENTS', 'PR', 'SMM', 'D&M', labDepartment]
+const previousDepartmentNames = new Set(['D&N', 'DNM'])
+
+export function belongsToDepartment(person, department) {
+  return department === labDepartment ? person.inLab === true : person.department === department
+}
 
 export const taskStatuses = [
   { id: 'todo', name: 'К выполнению', tone: 'gray' },
@@ -12,8 +18,33 @@ export const hackathonStatuses = [
   { id: 'done', name: 'Завершились', tone: 'green' },
 ]
 
+function reconcileDevelopmentTeam(project, eligibleIds) {
+  const memberIds = project.memberIds.filter(id => eligibleIds.includes(id))
+  if (!memberIds.length && !eligibleIds.length) return
+
+  if (!eligibleIds.includes(project.leadId)) project.leadId = memberIds[0] ?? eligibleIds[0]
+  if (!memberIds.includes(project.leadId)) memberIds.unshift(project.leadId)
+  project.memberIds = memberIds
+
+  for (const task of project.tasks ?? []) {
+    if (!memberIds.includes(task.assigneeId)) task.assigneeId = project.leadId
+  }
+  for (const sprint of project.sprints ?? []) {
+    sprint.responsibilities = Object.fromEntries(
+      Object.entries(sprint.responsibilities).filter(([id]) => memberIds.includes(id)),
+    )
+  }
+}
+
 export function prepareState(state) {
+  const users = state.users ?? []
+  for (const person of users) {
+    if (previousDepartmentNames.has(person.department)) person.department = 'D&M'
+  }
+  const developmentIds = users.filter(person => person.department === 'D&M' && !person.archived).map(person => person.id)
   for (const workspace of state.workspaces) {
+    if (previousDepartmentNames.has(workspace.department)) workspace.department = 'D&M'
+    if (workspace.kind === 'project' && workspace.department === 'D&M') reconcileDevelopmentTeam(workspace, developmentIds)
     if (workspace.kind !== 'hackathon' || workspace.teams) continue
     const formerTeam = workspace.memberIds?.length > 1 ? [...workspace.memberIds] : []
     workspace.participantIds = [...new Set([...(workspace.registrations ?? []), ...formerTeam])]
@@ -134,12 +165,16 @@ function applyHackathonAction(hackathon, actorId, action) {
 }
 
 export function applyAction(state, actorId, action) {
-  requireRule(state.users.some(user => user.id === actorId), 'Выберите участника клуба.')
+  const actor = state.users.find(user => user.id === actorId)
+  requireRule(actor && !actor.archived, 'Выберите участника клуба.')
   const { type, workspaceId, name, start, end } = action
 
   if (type === 'createWorkspace') {
     requireRule(['project', 'hackathon'].includes(action.kind), 'Выберите тип рабочей области.')
     requireRule(departments.includes(action.department), 'Выберите департамент.')
+    if (action.kind === 'project') {
+      requireRule(belongsToDepartment(actor, action.department), 'Проект можно создать в своём департаменте.')
+    }
     const workspace = {
       id: crypto.randomUUID(),
       number: Math.max(0, ...state.workspaces.map(item => item.number)) + 1,
@@ -174,8 +209,10 @@ export function applyAction(state, actorId, action) {
   requireRule(workspace.leadId === actorId, 'Это действие доступно тимлиду.')
   switch (type) {
     case 'addMember': {
-      requireRule(state.users.some(user => user.id === action.memberId), 'Участник не найден.')
+      const person = state.users.find(user => user.id === action.memberId)
+      requireRule(person && !person.archived, 'Участник не найден.')
       requireRule(!workspace.memberIds.includes(action.memberId), 'Участник уже в команде.')
+      requireRule(belongsToDepartment(person, workspace.department), 'В команду можно добавить только участника департамента проекта.')
       workspace.memberIds.push(action.memberId)
       break
     }

@@ -8,15 +8,15 @@ test('зависимость между задачами спринта и пр�
   const workspace = state.workspaces[0]
   const dependent = workspace.tasks.find(task => task.id === 'task-7')
   const advance = (actor, taskId) => applyAction(state, actor, { type: 'advanceTask', workspaceId: workspace.id, taskId })
-  assert.throws(() => advance('ivan', dependent.id), /предшественники/)
+  assert.throws(() => advance('pavel', dependent.id), /предшественники/)
   assert.throws(() => advance('alina', 'task-4'), /исполнитель/)
   advance('max', 'task-4')
   assert.equal(blockers(workspace, dependent).length, 1)
   advance('alina', 'task-6')
   advance('alina', 'task-6')
   assert.equal(blockers(workspace, dependent).length, 0)
-  assert.equal(advance('ivan', dependent.id).status, 'doing')
-  assert.equal(advance('ivan', dependent.id).status, 'done')
+  assert.equal(advance('pavel', dependent.id).status, 'doing')
+  assert.equal(advance('pavel', dependent.id).status, 'done')
 })
 
 test('спринт проверяет даты, а тимлид может назначать задачи только участникам своей команды', () => {
@@ -72,4 +72,47 @@ test('прежние отметки регистрации сохраняютс�
   assert.deepEqual(unassignedParticipants(hackathon), ['ivan'])
   assert.equal(hackathon.lineupLocked, false)
   assert.equal(prepareState(state).workspaces[0].teams.length, 1)
+})
+
+test('к проекту можно добавить только участника его департамента, включая дополнительный DSC Lab', () => {
+  const state = demoState()
+  const add = (workspaceId, memberId, actorId = 'alina') => applyAction(state, actorId, { type: 'addMember', workspaceId, memberId })
+
+  assert.throws(() => add('club-analytics', 'daria'), /департамента проекта/)
+  assert.ok(add('ml-library', 'pavel', 'max').memberIds.includes('pavel'))
+  assert.throws(() => add('lab-experiments', 'pavel'), /департамента проекта/)
+  assert.ok(add('lab-experiments', 'daria').memberIds.includes('daria'))
+  assert.ok(add('lab-experiments', 'nina').memberIds.includes('nina'))
+})
+
+test('сохранённый проект D&M очищается от чужих департаментов с сохранением задач', () => {
+  const task = { id: 'existing-task', assigneeId: 'pr', status: 'doing', sprintId: 'sprint', dependencies: ['other-task'] }
+  const state = prepareState({
+    users: [
+      { id: 'member', department: 'D&N' },
+      { id: 'pr', department: 'PR', inLab: true },
+      { id: 'events', department: 'EVENTS' },
+      { id: 'smm', department: 'SMM' },
+    ],
+    workspaces: [
+      {
+        id: 'project', kind: 'project', department: 'DNM', leadId: 'pr', memberIds: ['pr', 'member', 'events', 'smm'],
+        tasks: [task], sprints: [{ id: 'sprint', responsibilities: { pr: { role: 'Аналитик' }, member: { role: 'Разработчик' } } }],
+      },
+      { id: 'lab', kind: 'project', department: 'DSC Lab', leadId: 'pr', memberIds: ['pr'] },
+    ],
+  })
+  const [project, lab] = state.workspaces
+
+  assert.equal(state.users[0].department, 'D&M')
+  assert.equal(project.department, 'D&M')
+  assert.deepEqual(project.memberIds, ['member'])
+  assert.equal(project.leadId, 'member')
+  assert.deepEqual(project.tasks, [
+    { id: 'existing-task', assigneeId: 'member', status: 'doing', sprintId: 'sprint', dependencies: ['other-task'] },
+  ])
+  assert.deepEqual(project.sprints[0].responsibilities, { member: { role: 'Разработчик' } })
+  assert.deepEqual(lab.memberIds, ['pr'])
+  const corrected = structuredClone(state)
+  assert.deepEqual(prepareState(state), corrected)
 })
