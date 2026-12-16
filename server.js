@@ -6,7 +6,9 @@ const assets = new Map([
   ['/src/app.js', ['src/app.js', 'text/javascript']],
   ['/src/board.js', ['src/board.js', 'text/javascript']],
   ['/src/demo.js', ['src/demo.js', 'text/javascript']],
+  ['/src/flow.js', ['src/flow.js', 'text/javascript']],
   ['/src/styles.css', ['src/styles.css', 'text/css']],
+  ['/src/cat.png', ['src/cat.png', 'image/png']],
 ])
 
 const port = Number(process.env.PORT ?? 3000)
@@ -22,7 +24,7 @@ createServer(async (request, response) => {
   try {
     const body = await readFile(new URL(file, import.meta.url))
     response.writeHead(200, {
-      'Content-Type': type + '; charset=utf-8',
+      'Content-Type': type.startsWith('text/') ? type + '; charset=utf-8' : type,
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     }).end(request.method === 'HEAD' ? undefined : body)

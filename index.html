@@ -3,25 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#19162b">
-  <link rel="icon" href="data:,">
-  <title>Доски · Data Science Club</title>
+  <meta name="theme-color" content="#171311">
+  <link rel="icon" href="/src/cat.png" type="image/png">
+  <title>DSC Flow</title>
   <link rel="stylesheet" href="/src/styles.css">
   <script type="module" src="/src/app.js"></script>
 </head>
 <body>
-  <div class="shell">
-    <aside class="sidebar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">DS</span><strong>Data Science<br>Club</strong></div>
-      <nav id="navigation" aria-label="Разделы"></nav>
-      <div id="sidebar-content"></div>
-      <div class="profile" id="profile"></div>
-    </aside>
-    <main>
-      <header class="topbar" id="topbar"></header>
-      <div class="content" id="content"></div>
-    </main>
-  </div>
+  <header id="masthead" class="masthead"></header>
+  <main id="content" class="shell"></main>
   <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
   <div class="notice" id="notice" role="status"></div>
 </body>

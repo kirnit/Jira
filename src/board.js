@@ -217,9 +217,12 @@ export function applyAction(state, actorId, action) {
     const description = action.description.trim()
     if (action.department !== workspace.department) {
       const eligibleIds = state.users.filter(person => canJoinProject(person, action.department)).map(person => person.id)
-      const leadId = eligibleIds.includes(actorId) ? actorId : action.leadId
+      const leadId = action.leadId || (eligibleIds.includes(actorId) ? actorId : null)
       requireRule(eligibleIds.includes(leadId), 'Выберите нового тимлида из департамента проекта.')
       reconcileProjectTeam(workspace, eligibleIds, leadId)
+    } else if (action.leadId) {
+      requireRule(workspace.memberIds.includes(action.leadId), 'Выберите тимлида из команды проекта.')
+      workspace.leadId = action.leadId
     }
     Object.assign(workspace, { name: updatedName, description, department: action.department })
     return workspace
