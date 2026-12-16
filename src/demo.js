@@ -28,9 +28,9 @@ function dateFromToday(offset) {
   return local.toISOString().slice(0, 10)
 }
 
-function task(number, name, description, assigneeId, status, dueOffset, sprintId, dependencies = []) {
+function task(number, name, description, assigneeId, status, dueOffset, sprintId, track, dependencies = []) {
   return {
-    id: 'task-' + number, number, name, description, assigneeId, status, sprintId, dependencies,
+    id: 'task-' + number, number, name, description, assigneeId, status, sprintId, track, dependencies,
     due: dueOffset === null ? null : dateFromToday(dueOffset),
   }
 }
@@ -47,21 +47,23 @@ export function demoState() {
         status: 'active',
         memberIds: ['alina', 'max', 'pavel', 'nina'],
         sprints: [
-          { id: 'sprint-0', name: 'Спринт 0 · Планирование', start: dateFromToday(-18), end: dateFromToday(-5), responsibilities: {} },
-          { id: 'sprint-1', name: 'Спринт 1 · Подготовка данных', start: dateFromToday(-4), end: dateFromToday(9), responsibilities: {
+          { id: 'sprint-0', name: 'Спринт 0', start: dateFromToday(-11), end: dateFromToday(-5), status: 'done', responsibilities: {} },
+          { id: 'sprint-1', name: 'Спринт 1', start: dateFromToday(-4), end: dateFromToday(2), status: 'active',
+            goals: 'Данные — подготовить выгрузку посещаемости.\nОпрос — выделить главные темы.\nДашборд — согласовать метрики.',
+            responsibilities: {
             alina: { role: 'Тимлид', area: 'Требования и метрики' },
             max: { role: 'Аналитик', area: 'Очистка данных' },
             nina: { role: 'Исследователь', area: 'Результаты опроса' },
           } },
-          { id: 'sprint-2', name: 'Спринт 2 · Дашборд', start: dateFromToday(10), end: dateFromToday(23), responsibilities: {} },
+          { id: 'sprint-2', name: 'Спринт 2', start: dateFromToday(3), end: dateFromToday(9), status: 'planned', responsibilities: {} },
         ],
         tasks: [
-          task(6, 'Собрать список метрик', 'Согласовать показатели посещаемости и активности участников.', 'alina', 'todo', 3, 'sprint-1'),
-          task(7, 'Подготовить черновик дашборда', 'Собрать первый экран с согласованными метриками.', 'pavel', 'todo', 9, null, ['task-6', 'task-4']),
-          task(4, 'Очистить выгрузку посещаемости', 'Проверить пропуски и убрать дубликаты из выгрузки.', 'max', 'doing', 5, 'sprint-1'),
-          task(5, 'Разобрать результаты опроса', 'Выделить основные темы в ответах участников.', 'nina', 'doing', 6, 'sprint-1'),
-          task(2, 'Собрать исходные данные', 'Собрать выгрузки от департаментов за текущий семестр.', 'max', 'done', -2, 'sprint-1'),
-          task(3, 'Описать структуру датасета', 'Добавить описания полей и типы значений.', 'alina', 'done', -1, null),
+          task(6, 'Собрать список метрик', 'Согласовать показатели посещаемости и активности участников.', 'alina', 'todo', 2, 'sprint-1', 'Дашборд'),
+          task(7, 'Подготовить черновик дашборда', 'Собрать первый экран с согласованными метриками.', 'pavel', 'todo', 9, 'sprint-2', 'Дашборд', ['task-6', 'task-4']),
+          task(4, 'Очистить выгрузку посещаемости', 'Проверить пропуски и убрать дубликаты из выгрузки.', 'max', 'doing', 1, 'sprint-1', 'Данные'),
+          task(5, 'Разобрать результаты опроса', 'Выделить основные темы в ответах участников.', 'nina', 'review', 2, 'sprint-1', 'Опрос'),
+          task(2, 'Собрать исходные данные', 'Собрать выгрузки от департаментов за текущий семестр.', 'max', 'done', -6, 'sprint-0', 'Данные'),
+          task(3, 'Описать структуру датасета', 'Добавить описания полей и типы значений.', 'alina', 'done', -1, null, 'Данные'),
         ],
       }),
       workspace(2, 'ml-library', 'D&M', 'ML-библиотека', 'Подборка учебных ноутбуков для участников клуба.', 'max', { status: 'active', memberIds: ['max', 'alina'] }),

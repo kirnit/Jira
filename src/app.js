@@ -1,6 +1,6 @@
 import {
   applyAction, blockers, belongsToDepartment, canJoinProject, departments, hackathonsCategory,
-  lastSprintEnd, prepareState, projectCategories, sprintStatus, taskStatuses,
+  nextSprintStart, prepareState, projectCategories, sprintStatusConflict, sprintStatuses, taskStatuses,
 } from './board.js'
 import { demoState, retiredDemoUserId } from './demo.js'
 
@@ -16,15 +16,23 @@ function readState() {
   }
   const retired = saved.users.find(person => person.id === retiredDemoUserId)
   if (retired) retired.archived = true
-  return prepareState(saved)
+  const sprintStatusesBefore = saved.workspaces.flatMap(project => (project.sprints ?? []).map(sprint => sprint.status))
+  const hasSubmittedDirectTasks = saved.workspaces.some(project => project.tasks?.some(task => !task.sprintId && task.status === 'review'))
+  const prepared = prepareState(saved)
+  const sprintStatusesAfter = prepared.workspaces.flatMap(project => (project.sprints ?? []).map(sprint => sprint.status))
+  if (hasSubmittedDirectTasks || sprintStatusesAfter.some((status, index) => status !== sprintStatusesBefore[index])) {
+    localStorage.setItem(storageKey, JSON.stringify(prepared))
+  }
+  return prepared
 }
 
 let state = readState()
 const storedActorId = sessionStorage.getItem('dsc-actor')
 let actorId = state.users.some(person => person.id === storedActorId && !person.archived) ? storedActorId : 'alina'
-let department = 'D&M'
-let projectId = 'club-analytics'
-let scope = 'all'
+const storedCategory = sessionStorage.getItem('dsc-project-category')
+let department = projectCategories.includes(storedCategory) ? storedCategory : 'D&M'
+let projectId = sessionStorage.getItem('dsc-project-id') ?? 'club-analytics'
+let scope
 let noticeTimer
 
 const navigation = document.querySelector('#navigation')
@@ -65,8 +73,10 @@ function render() {
   const projects = state.workspaces.filter(item => item.kind === 'project' && item.department === department)
   if (!projects.some(item => item.id === projectId)) {
     projectId = projects[0]?.id ?? ''
-    scope = 'all'
+    scope = undefined
   }
+  sessionStorage.setItem('dsc-project-category', department)
+  sessionStorage.setItem('dsc-project-id', projectId)
   const workspace = activeWorkspace()
   navigation.innerHTML = '<div class="nav-button active"><span class="grid-icon" aria-hidden="true"></span>Проекты</div>'
   sidebar.innerHTML = `
@@ -78,7 +88,10 @@ function render() {
   profile.innerHTML = `${avatar(actorId)}<div class="profile-picker">
     <div class="profile-caption"><label for="actor">Демо-профиль</label><span id="profile-department">${escape(user(actorId).department)}</span></div>
     <select id="actor" aria-describedby="profile-department">
-      ${state.users.filter(person => !person.archived).map(person => option(person.id, person.name, actorId)).join('')}
+      <button type="button"><selectedcontent></selectedcontent></button>
+      ${state.users.filter(person => !person.archived).map(person =>
+        `<option value="${escape(person.id)}"${selected(person.id, actorId)}><span>${escape(person.name)}</span><small> · ${escape(person.department)}</small></option>`,
+      ).join('')}
     </select>
   </div>`
   topbar.innerHTML = `<div class="breadcrumb"><span>Проекты</span><span aria-hidden="true">/</span><span>${escape(department)}</span>
@@ -92,15 +105,23 @@ function render() {
 
 function renderWorkspace(workspace) {
   const sprints = [...workspace.sprints].sort((a, b) => a.start.localeCompare(b.start))
+  const currentId = sprints.find(item => ['active', 'review'].includes(item.status))?.id
+  const scheduled = sprints.filter(item => item.status !== 'done')
+  const archived = sprints.filter(item => item.status === 'done').reverse()
+  scope ??= currentId ?? scheduled[0]?.id ?? 'direct'
   const sprint = sprints.find(item => item.id === scope)
-  const now = new Date()
-  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
-  const currentId = sprints.find(item => item.start <= today && item.end >= today)?.id
-  const activeStatus = sprint ? sprintStatus(sprint, today, currentId) : null
-  const tasks = workspace.tasks.filter(task => scope === 'all' || (task.sprintId ?? 'direct') === scope)
+  const viewingArchive = sprint?.status === 'done'
+  const activeStatus = sprint ? sprintStatuses[sprint.status] : null
+  const columns = sprint ? taskStatuses : taskStatuses.filter(status => status.id !== 'review')
+  const tasks = workspace.tasks.filter(task => (task.sprintId ?? 'direct') === scope)
   const done = tasks.filter(task => task.status === 'done').length
   const label = workspace.status === 'done' ? { name: 'Завершён', tone: 'gray' } : { name: 'Активный проект', tone: 'green' }
   const manager = canManage(workspace)
+  const canEditSprint = workspace.status !== 'done' && workspace.memberIds.includes(actorId)
+  let statusHint = ''
+  if (canEditSprint && sprint?.status === 'planned') statusHint = sprintStatusConflict(workspace, sprint, 'active', manager)
+  if (canEditSprint && sprint?.status === 'active') statusHint = sprintStatusConflict(workspace, sprint, 'review', manager)
+  if (manager && sprint?.status === 'review') statusHint = sprintStatusConflict(workspace, sprint, 'done', manager)
   return `<div class="page-heading">
     <div><span class="badge ${label.tone}"><span class="dot"></span>${label.name}</span>
     ${workspace.department === hackathonsCategory ? '<span class="badge purple">Хакатон</span>' : ''}
@@ -118,18 +139,37 @@ function renderWorkspace(workspace) {
         <label class="sr-only" for="scope">Выбрать спринт</label>
         <div class="sprint-menu">
           <select id="scope" class="control ${activeStatus?.tone ?? ''}">
-          ${option('all', 'Вся доска', scope)}${option('direct', 'Вне спринтов', scope)}
-          ${sprints.map(item => option(item.id, `${item.name} · ${sprintStatus(item, today, currentId).name}`, scope)).join('')}
+          ${option('direct', 'Вне спринтов', scope)}
+          ${scheduled.map(item => option(item.id, `${item.name} · ${sprintStatuses[item.status].name}`, scope)).join('')}
+          ${viewingArchive ? option(sprint.id, `${sprint.name} · Архив`, scope) : ''}
           </select>
         </div>
         ${manager ? button('+ Спринт', 'sprintForm', 'button secondary') : ''}
       </div>
     </div>
-    ${sprint ? `<div class="sprint-meta"><span>${dateRange(sprint)}</span>${button('Команда спринта', 'sprintTeam', 'text-button')}</div>` : ''}
-    <div class="board">
-      ${taskStatuses.map(status => column(status, tasks.filter(task => task.status === status.id),
+    ${sprint ? `<div class="sprint-meta"><span>${dateRange(sprint)}</span>${button('Команда спринта', 'sprintTeam', 'text-button')}
+      ${canEditSprint ? button('Изменить даты', 'sprintDates', 'text-button') : ''}
+      ${canEditSprint ? `<label class="sprint-status-field">Статус спринта
+        <select id="sprint-status" class="control"${statusHint ? ' aria-describedby="sprint-status-hint"' : ''}>
+          ${Object.entries(sprintStatuses).map(([id, status]) => `<option value="${id}"${selected(id, sprint.status)}
+            ${sprintStatusConflict(workspace, sprint, id, manager) ? 'disabled' : ''}>${status.name}</option>`).join('')}
+        </select>
+      </label>` : ''}
+    </div>` : ''}
+    ${statusHint ? `<p class="sprint-meta" id="sprint-status-hint">${statusHint}</p>` : ''}
+    ${sprint?.goals ? `<div class="sprint-goals"><h3>Цели спринта</h3><p>${escape(sprint.goals)}</p></div>` : ''}
+    <div class="board${sprint ? ' sprint-board' : ''}">
+      ${columns.map(status => column(status, tasks.filter(task => task.status === status.id),
         task => renderTask(workspace, task), 'Здесь пока нет задач')).join('')}
     </div>
+    ${archived.length ? `<details class="sprint-archive"${viewingArchive ? ' open' : ''}>
+      <summary>Архив спринтов <span>${archived.length}</span></summary>
+      <ul>${archived.map(item => `<li>
+        <button type="button" class="button secondary" data-action="archivedSprint" data-value="${escape(item.id)}"
+          aria-pressed="${item.id === scope}">${escape(item.name)}</button>
+        <span>${dateRange(item)}</span>
+      </li>`).join('')}</ul>
+    </details>` : ''}
   </section>`
 }
 
@@ -142,13 +182,12 @@ function column(status, items, renderCard, empty) {
 
 function renderTask(workspace, task) {
   const pending = blockers(workspace, task)
-  const sprint = workspace.sprints.find(item => item.id === task.sprintId)
   return `<article class="card task-card">
     <div class="card-label"><span class="task-symbol" aria-hidden="true">✓</span>${taskKey(workspace, task)}
       ${pending.length ? '<span class="badge orange task-waiting">Заблокирована</span>' : ''}</div>
     <h4>${button(escape(task.name), 'taskDetail', 'card-title', task.id)}</h4>
     ${task.description ? `<p>${escape(task.description)}</p>` : ''}
-    ${sprint ? `<span class="sprint-chip">${escape(sprint.name)}</span>` : ''}
+    ${task.track ? `<span class="sprint-chip">${escape(task.track)}</span>` : ''}
     <div class="card-footer">
       <span class="person">${avatar(task.assigneeId)}${escape(firstName(task.assigneeId))}</span>
       ${task.due ? `<time datetime="${task.due}" title="Дедлайн ${task.due}"><span class="calendar-icon" aria-hidden="true"></span>${formatDate(task.due)}</time>` : ''}
@@ -211,22 +250,30 @@ function renderProjectMove(workspace, category) {
   </p>`)
 }
 
+function sprintDateFields(start = '', end = '', min = '') {
+  const minimum = min ? ` min="${escape(min)}"` : ''
+  return `<div class="field-row">
+    ${field('Дата начала', `<input name="start" type="date" value="${escape(start)}" required${minimum}>`)}
+    ${field('Дата окончания', `<input name="end" type="date" value="${escape(end)}" required${minimum}>`)}
+  </div>`
+}
+
 function sprintForm(workspace) {
-  const lastEnd = lastSprintEnd(workspace.sprints)
-  const dayAfterEnd = lastEnd ? new Date(new Date(lastEnd + 'T00:00:00Z').getTime() + 86_400_000) : null
-  const earliest = dayAfterEnd?.toISOString().split('T')[0]
-  const min = earliest?.length === 10 ? ` min="${earliest}"` : ''
-  openDialog('Новый спринт', form('createSprint', nameField() + `<div class="field-row">
-    ${field('Дата начала', `<input name="start" type="date" required${min}>`)}
-    ${field('Дата окончания', `<input name="end" type="date" required${min}>`)}
-  </div>${lastEnd ? `<p class="sprint-meta">Дата начала должна быть позже ${formatDate(lastEnd)}.</p>` : ''}`))
+  const earliest = nextSprintStart(workspace.sprints)
+  const min = earliest.length === 10 ? earliest : ''
+  openDialog('Новый спринт', form('createSprint', nameField() + sprintDateFields('', '', min) +
+    `${min ? `<p class="sprint-meta">Ближайшая дата начала — ${formatDate(min)}.</p>` : ''}
+    ${field('Цели спринта по направлениям · необязательно', '<textarea name="goals" rows="3" maxlength="1600"></textarea>')}`))
 }
 
 function taskForm(workspace) {
+  const availableSprints = workspace.sprints.filter(sprint => ['planned', 'active'].includes(sprint.status))
+  const selectedSprintId = availableSprints.some(sprint => sprint.id === scope) ? scope : ''
   openDialog('Новая задача', form('createTask', nameField() + descriptionField() +
+    field('Направление проекта · необязательно', '<input name="track" maxlength="80">') +
     field('Исполнитель', `<select name="assigneeId">${memberOptions(workspace.memberIds)}</select>`) +
-    field('Спринт', `<select name="sprintId">${option('', 'Вне спринта', scope === 'all' || scope === 'direct' ? '' : scope)}
-      ${workspace.sprints.map(item => option(item.id, item.name, scope)).join('')}</select>`) +
+    field('Спринт', `<select name="sprintId">${option('', 'Вне спринта', selectedSprintId)}
+      ${availableSprints.map(item => option(item.id, item.name, selectedSprintId)).join('')}</select>`) +
     field('Дедлайн · необязательно', '<input name="due" type="date">') +
     (workspace.tasks.length ? `<fieldset class="dependencies"><legend>Задачи-предшественники · необязательно</legend>
       ${workspace.tasks.map(task => `<label><input type="checkbox" name="dependencies" value="${task.id}">${taskKey(workspace, task)} · ${escape(task.name)}</label>`).join('')}</fieldset>` : '')))
@@ -246,17 +293,26 @@ function taskDetail(workspace, id) {
   const pending = blockers(workspace, task)
   const status = taskStatuses.find(item => item.id === task.status)
   const sprint = workspace.sprints.find(item => item.id === task.sprintId)
-  const canAdvance = task.assigneeId === actorId && task.status !== 'done' && workspace.status !== 'done'
+  const canAdvance = task.assigneeId === actorId && ['todo', 'doing'].includes(task.status) && workspace.status !== 'done'
+  const canReview = sprint && task.status === 'review' && canManage(workspace)
+  const canResubmit = sprint?.status === 'active' && task.status === 'done' && canManage(workspace)
+  const submitLabel = sprint ? 'Отправить на проверку' : 'Сдать задачу'
   openDialog(task.name, `
     <div class="detail-labels"><span>${taskKey(workspace, task)}</span><span class="badge ${status.tone}"><span class="dot"></span>${status.name}</span></div>
     ${task.description ? `<p class="description">${escape(task.description)}</p>` : ''}
     <dl class="details"><dt>Исполнитель</dt><dd class="person">${avatar(task.assigneeId)}${escape(user(task.assigneeId).name)}</dd>
+      ${task.track ? `<dt>Направление</dt><dd>${escape(task.track)}</dd>` : ''}
       <dt>Спринт</dt><dd>${escape(sprint?.name ?? 'Вне спринта')}</dd><dt>Дедлайн</dt><dd>${task.due ? formatDate(task.due) : 'Без дедлайна'}</dd></dl>
     ${task.dependencies.length ? `<h3>Зависимости</h3>${dependencyTree(workspace, task.dependencies)}` : ''}
     ${pending.length ? '<p class="blocked-note">Взять задачу в работу можно после завершения всех предшественников.</p>' : ''}
     ${canAdvance ? `<div class="dialog-actions">${pending.length
       ? '<button class="button primary" disabled>Взять в работу</button>'
-      : button(task.status === 'todo' ? 'Взять в работу' : 'Сдать задачу', 'advanceTask', 'button primary', task.id)}</div>` : ''}`)
+      : button(task.status === 'todo' ? 'Взять в работу' : submitLabel, 'advanceTask', 'button primary', task.id)}</div>` : ''}
+    ${canReview ? `<div class="dialog-actions">
+      ${button('Вернуть в работу', 'returnTask', 'button secondary', task.id)}
+      ${sprint.status !== 'review' ? button('Принять задачу', 'approveTask', 'button primary', task.id) : ''}
+    </div>` : ''}
+    ${canResubmit ? `<div class="dialog-actions">${button('Вернуть на проверку', 'resubmitTask', 'button secondary', task.id)}</div>` : ''}`)
 }
 
 function renderTeam(workspace) {
@@ -334,11 +390,18 @@ document.addEventListener('change', event => {
     case 'department':
       department = value
       projectId = ''
-      scope = 'all'
+      scope = undefined
       break
     case 'scope':
       scope = value
       break
+    case 'sprint-status': {
+      const workspace = activeWorkspace()
+      if (commit({ type: 'setSprintStatus', workspaceId: workspace.id, sprintId: scope, status: value })) {
+        notify('Статус спринта сохранён')
+      }
+      break
+    }
     case 'actor':
       actorId = value
       sessionStorage.setItem('dsc-actor', actorId)
@@ -364,12 +427,22 @@ document.addEventListener('click', event => {
   switch (action) {
     case 'project':
       projectId = value
-      scope = 'all'
+      scope = undefined
       break
+    case 'archivedSprint':
+      scope = value
+      render()
+      return content.querySelector('.sprint-archive [aria-pressed="true"]')?.focus()
     case 'createWorkspace': return workspaceForm()
     case 'editWorkspace': return workspaceForm(workspace)
     case 'taskForm': return taskForm(workspace)
     case 'sprintForm': return sprintForm(workspace)
+    case 'sprintDates': {
+      const sprint = workspace.sprints.find(item => item.id === scope)
+      return openDialog('Изменить даты спринта', form('updateSprintDates',
+        `<p class="description">${escape(sprint.name)}</p><input type="hidden" name="sprintId" value="${escape(sprint.id)}">` +
+        sprintDateFields(sprint.start, sprint.end), 'Сохранить даты'))
+    }
     case 'taskDetail': return taskDetail(workspace, value)
     case 'team': return renderTeam(workspace)
     case 'sprintTeam': return renderSprintTeam(workspace)
@@ -377,7 +450,10 @@ document.addEventListener('click', event => {
     case 'confirmComplete': return openDialog('Завершить проект?',
       `<p class="description">После завершения доска, задачи и спринты будут доступны для просмотра.</p>
       <div class="dialog-actions">${button('Отмена', 'close', 'button secondary')}${button('Завершить', 'completeWorkspace', 'button primary')}</div>`)
-    case 'advanceTask': {
+    case 'advanceTask':
+    case 'approveTask':
+    case 'returnTask':
+    case 'resubmitTask': {
       const change = commit({ type: action, workspaceId: workspace.id, taskId: value })
       if (!change) return
       render()
@@ -407,10 +483,10 @@ document.addEventListener('submit', event => {
   if (type === 'createWorkspace' || type === 'updateWorkspace') {
     department = change.result.department
     projectId = change.result.id
-    if (type === 'createWorkspace') scope = 'all'
+    if (type === 'createWorkspace') scope = undefined
   }
   if (type === 'createSprint') scope = change.result.id
-  if (type === 'createTask' && scope !== 'all') scope = change.result.sprintId ?? 'direct'
+  if (type === 'createTask') scope = change.result.sprintId ?? 'direct'
   render()
   if (['addMember', 'transferLead'].includes(type)) renderTeam(activeWorkspace())
   else if (type === 'setResponsibility') renderSprintTeam(activeWorkspace())
