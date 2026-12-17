@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { applyAction, blockers, prepareState } from '../src/board.js'
+import { applyAction, blockers, canUseCategory, canViewProject, prepareState } from '../src/board.js'
 import { demoState } from '../src/demo.js'
 
 test('зависимость между задачами спринта и проекта разблокируется после сдачи обоих предшественников', () => {
@@ -297,4 +297,57 @@ test('тимлид планирует задачу из бэклога, архи
   assert.deepEqual(project.history.slice(0, 3).map(item => item.label), [
     'Задача возвращена из архива', 'Задача перемещена в архив', 'Задача добавлена в спринт',
   ])
+})
+
+test('папка доступна создателю и приглашённым участникам, включая проекты в ней', () => {
+  const state = demoState()
+  const person = id => state.users.find(user => user.id === id)
+  const createFolder = memberIds => applyAction(state, 'alina', { type: 'createFolder', name: 'Практикум', memberIds })
+  assert.throws(() => createFolder([]), /хотя бы одного/)
+  assert.throws(() => createFolder(['unknown']), /действующих/)
+  const folder = createFolder(['ivan', 'ivan'])
+  assert.deepEqual(folder.memberIds, ['alina', 'ivan'])
+  assert.match(folder.emoji, /\p{Extended_Pictographic}/u)
+  const saved = prepareState(structuredClone(state))
+  assert.equal(canUseCategory(saved, person('ivan'), folder.id), true)
+  assert.equal(canUseCategory(saved, person('max'), folder.id), false)
+  const createProject = actor => applyAction(saved, actor, {
+    type: 'createWorkspace', name: 'Семинар', description: '', department: folder.id,
+  })
+  const project = createProject('ivan')
+  assert.equal(canViewProject(saved, person('alina'), project), true)
+  assert.equal(canViewProject(saved, person('max'), project), false)
+  assert.throws(() => createProject('max'), /доступной папке/)
+})
+
+test('General и хакатоны видны участникам проекта, а DSC Lab — участникам Lab', () => {
+  const state = demoState()
+  const visible = (actorId, projectId) => canViewProject(state,
+    state.users.find(user => user.id === actorId), state.workspaces.find(project => project.id === projectId),
+  )
+  assert.equal(visible('alina', 'data-jam'), true)
+  assert.equal(visible('alina', 'club-challenge'), false)
+  assert.equal(visible('ivan', 'club-showcase'), true)
+  assert.equal(visible('alina', 'club-showcase'), false)
+  assert.equal(visible('alina', 'lab-experiments'), true)
+  assert.equal(visible('ivan', 'lab-experiments'), false)
+})
+
+test('этапы хакатона идут параллельно, сохраняют пересечения при загрузке и завершаются отдельно', () => {
+  const state = demoState()
+  const workspaceId = 'data-jam'
+  const apply = data => applyAction(state, 'alina', { workspaceId, ...data })
+  const create = (name, start, end) => apply({ type: 'createSprint', name, start, end })
+  const early = create('Данные', '2026-12-18', '2026-12-21')
+  const late = create('Модель', '2026-12-19', '2026-12-22')
+  const status = (sprintId, value) => ({ type: 'setSprintStatus', workspaceId, sprintId, status: value })
+  assert.throws(() => applyAction(state, 'ivan', status(early.id, 'active')), /тимлид/)
+  apply(status(late.id, 'active'))
+  apply(status(early.id, 'active'))
+  apply({ type: 'updateSprintDates', sprintId: late.id, start: '2026-12-18', end: '2026-12-24' })
+  const saved = prepareState(structuredClone(state))
+  const stages = saved.workspaces.find(project => project.id === workspaceId).sprints
+  assert.deepEqual(stages.map(stage => [stage.start, stage.status]), [['2026-12-18', 'active'], ['2026-12-18', 'active']])
+  applyAction(saved, 'alina', status(early.id, 'done'))
+  assert.deepEqual(stages.map(stage => stage.status), ['done', 'active'])
 })
