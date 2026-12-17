@@ -25,7 +25,7 @@ const icons = {
   search: '<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 4.5 4.5"/>',
   archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11h14V8m-9 4h4"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
-  task: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8 12 3 3 5-6"/>',
+  task: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zm0 0v5h5M9 10h.1m3 0H15m-6 4h.1m3 0H15m-6 4h.1m3 0H15"/>',
   pr: '<path d="M20 11a8 8 0 0 1-8 8H5l1-4a8 8 0 1 1 14-4Z"/><path d="M9 10h6m-6 4h4"/>',
   smm: '<path d="m4 10 5 0 10-5v14l-10-5H4zm5 4 2 6H8l-2-6"/>',
   design: '<path d="m12 3 8 10-8 8-8-8zm0 11v7"/><circle cx="12" cy="12" r="2"/>',
@@ -34,7 +34,6 @@ const icons = {
   code: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-14-4 16"/>',
   network: '<path d="m8.6 10.1 6.8-4.2m-6.8 8 6.8 4.2"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="4.3" r="3"/><circle cx="18" cy="19.7" r="3"/>',
   file: '<path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm7 0v5h5m-10 5h6m-6 4h6"/>',
-  backlog: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zm0 0v5h5M9 10h.1m3 0H15m-6 4h.1m3 0H15m-6 4h.1m3 0H15"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
   cross: '<path d="m6 6 12 12M18 6 6 18"/>',
   transfer: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
@@ -408,16 +407,16 @@ function backlog(tasks, project = null) {
     const canSchedule = project ? sprint && canEditProject(actor(), project)
       : canScheduleClubTask(actor(), task)
     return canSchedule ? button(project ? 'В спринт' : 'На доску', 'schedule-task', 'button card-action', task.id) : ''
-  }, 'backlog')
+  })
 }
 
 function empty(message) {
   return `<p class="empty glass">${message}</p>`
 }
 
-function taskList(tasks, project, message, action = () => '', itemIcon = 'task') {
+function taskList(tasks, project, message, action = () => '') {
   if (!tasks.length) return empty(message)
-  return `<ul class="task-list glass">${tasks.map(task => `<li class="card-surface${deadlineClass(task)}" data-task-row="${escape(taskKey(project, task))}"><div class="list-copy">${listIcon(itemIcon)}
+  return `<ul class="task-list glass">${tasks.map(task => `<li class="card-surface${deadlineClass(task)}" data-task-row="${escape(taskKey(project, task))}"><div class="list-copy">${listIcon('task')}
     <div>${button(escape(task.name), 'task-detail', 'row-title card-link', taskKey(project, task))}
       <p>${escape(personName(task.assigneeId))} · ${deadline(task)}</p></div></div>
     ${action(task)}</li>`).join('')}</ul>`
