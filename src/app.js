@@ -53,6 +53,7 @@ const positionTabIndicator = setupTabIndicator(navigation)
 let tabProject
 let activeTab
 let projectEditors
+let calendarMonth = new Date()
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -96,6 +97,10 @@ const departmentIconPaths = {
 }
 const fullDate = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short', year: 'numeric' })
 const eventTime = new Intl.DateTimeFormat('ru', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const calendarMonthFormat = new Intl.DateTimeFormat('ru', { month: 'long', year: 'numeric' })
+const calendarWeekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
+const calendarDateKey = date => [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+  .map(part => String(part).padStart(2, '0')).join('-')
 
 const projectPath = project => '#/projects/' + encodeURIComponent(project.department) + '/' + encodeURIComponent(project.id)
 const categoryPath = category => '#/projects/' + encodeURIComponent(category)
@@ -174,7 +179,7 @@ function render() {
   switch (route.view) {
     case 'category': screen.innerHTML = renderProjectList(route.category); break
     case 'project': screen.innerHTML = renderWorkspace(route.project, route.tab); break
-    case 'calendar': screen.innerHTML = pageHeading('Календарь', '#/') + '<p class="empty-state">Пока нет календаря.</p>'; break
+    case 'calendar': screen.innerHTML = pageHeading('Календарь', '#/') + renderCalendar(); break
     case 'settings': screen.innerHTML = pageHeading('Панель управления', '#/') + '<p class="empty-state">Панель управления пока пуста.</p>'; break
     case 'history': screen.innerHTML = pageHeading('История', '#/') + renderHistory(visibleProjects()); break
     case 'archive': screen.innerHTML = pageHeading('Архив', '#/') + renderArchive(visibleProjects()); break
@@ -258,8 +263,9 @@ function renderProjectList(category) {
 function renderHome() {
   const links = extraCategories.filter(([category]) => category !== labDepartment || canUseCategory(state, user(actorId), category))
   return `<h1 class="sr-only">Главная</h1>
-    <nav class="home-shortcuts" aria-label="Разделы клуба">
-      <a class="tile home-calendar" href="#/calendar">${icon('calendar')}<strong>Календарь</strong></a>
+    <div class="home-shortcuts">
+      ${renderCalendar()}
+      <nav class="home-project-nav" aria-label="Разделы клуба">
       <div class="home-departments">
         ${mainDepartments.map(([label, image]) => tile(label, categoryPath(label), image)).join('')}
       </div>
@@ -273,7 +279,82 @@ function renderHome() {
           </div>
         </div>
       </details>
-    </nav>`
+      </nav>
+    </div>`
+}
+
+function calendarEvents() {
+  const days = new Map()
+  function add(date, event) {
+    if (!date) return
+    if (!days.has(date)) days.set(date, [])
+    days.get(date).push(event)
+  }
+  for (const project of visibleProjects()) {
+    for (const task of project.tasks) {
+      if (!task.archivedAt) add(task.due, { kind: 'Дедлайн', name: task.name, project, action: 'taskDetail', value: taskValue(project, task) })
+    }
+    for (const sprint of project.sprints) {
+      const event = { name: periodName(project, sprint), project, action: 'openSprint', value: project.id + '|' + sprint.id }
+      if (sprint.start === sprint.end) add(sprint.start, { ...event, kind: periodText(project, 'Спринт', 'Этап') })
+      else {
+        add(sprint.start, { ...event, kind: 'Начало' })
+        add(sprint.end, { ...event, kind: 'Окончание' })
+      }
+    }
+  }
+  return days
+}
+
+function renderCalendar() {
+  const year = calendarMonth.getFullYear()
+  const month = calendarMonth.getMonth()
+  const offset = (new Date(year, month, 1).getDay() + 6) % 7
+  const dayCount = new Date(year, month + 1, 0).getDate()
+  const today = calendarDateKey(new Date())
+  const label = calendarMonthFormat.format(new Date(year, month, 1)).replace(/\s+г\.$/, '')
+  const events = calendarEvents()
+  const rows = Array.from({ length: Math.ceil((offset + dayCount) / 7) }, (_, week) => `<tr>
+    ${Array.from({ length: 7 }, (_, weekday) => {
+      const date = new Date(year, month, week * 7 + weekday - offset + 1)
+      const key = calendarDateKey(date)
+      const items = events.get(key) ?? []
+      return `<td class="${date.getMonth() !== month ? 'calendar-adjacent' : ''}">
+        <time class="calendar-date" datetime="${key}"${key === today ? ' aria-current="date"' : ''}>${date.getDate()}</time>
+        ${items.length ? `<div class="calendar-events">
+          ${items.slice(0, 2).map(event => `<button type="button" class="calendar-event" data-action="${event.action}" data-value="${escape(event.value)}"
+            title="${escape(`${event.kind} · ${event.name} · ${event.project.name}`)}"><span>${escape(event.name)}</span></button>`).join('')}
+          ${items.length > 2 ? button(`Ещё ${items.length - 2}`, 'calendarDay', 'calendar-more', key) : ''}
+          <button type="button" class="calendar-day-summary" data-action="calendarDay" data-value="${key}" aria-label="${fullDate.format(date)} · Событий: ${items.length}">${items.length}</button>
+        </div>` : ''}
+      </td>`
+    }).join('')}
+  </tr>`).join('')
+  return `<section class="club-calendar" aria-labelledby="calendar-month">
+    <header class="calendar-heading">
+      <svg class="calendar-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h.01m4 0h.01m4 0h.01m-8 3h.01m4 0h.01m4 0h.01"/></svg>
+      <h2 id="calendar-month" aria-live="polite">${escape(label)}</h2>
+      <div class="calendar-navigation">
+        ${button('Сегодня', 'calendarToday', 'button secondary')}
+        <button type="button" class="button secondary" data-action="calendarShift" data-value="-1" aria-label="Предыдущий месяц"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m12 4-6 6 6 6"/></svg></button>
+        <button type="button" class="button secondary" data-action="calendarShift" data-value="1" aria-label="Следующий месяц"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m8 4 6 6-6 6"/></svg></button>
+      </div>
+    </header>
+    <table aria-labelledby="calendar-month">
+      <thead><tr>${calendarWeekdays.map(day => `<th scope="col">${day}</th>`).join('')}</tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+  </section>`
+}
+
+function renderCalendarDay(key) {
+  const items = calendarEvents().get(key)
+  if (!items?.length) return
+  const [year, month, day] = key.split('-').map(Number)
+  openDialog(fullDate.format(new Date(year, month - 1, day)), `<ul class="records">
+    ${items.map(event => `<li class="record"><div>${button(escape(event.name), event.action, 'card-title', event.value)}
+      <small>${escape(event.kind)} · ${escape(event.project.name)}</small></div></li>`).join('')}
+  </ul>`)
 }
 
 function renderWorkspace(workspace, tab) {
@@ -448,7 +529,7 @@ function renderArchive(projects) {
     </li>`).join('')}</ul>` : '<p class="empty-state">Архивированных задач пока нет.</p>'}</section>
     <section class="archive-section"><h2>Спринты и этапы</h2>
     ${sprints.length ? `<ul class="records">${sprints.map(({ project, sprint }) => `<li class="record"><div>
-      ${button(escape(periodName(project, sprint)), 'openArchivedSprint', 'card-title', project.id + '|' + sprint.id)}<small>${escape(project.name)}</small></div>
+      ${button(escape(periodName(project, sprint)), 'openSprint', 'card-title', project.id + '|' + sprint.id)}<small>${escape(project.name)}</small></div>
       <time>${dateRange(sprint)}</time>
     </li>`).join('')}</ul>` : '<p class="empty-state">Завершённых спринтов и этапов пока нет.</p>'}</section>`
 }
@@ -695,7 +776,19 @@ document.addEventListener('click', event => {
   const { action, value } = target.dataset
   const workspace = activeWorkspace()
   switch (action) {
-    case 'openArchivedSprint': {
+    case 'calendarToday':
+    case 'calendarShift': {
+      calendarMonth = action === 'calendarToday'
+        ? new Date() : new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + Number(value), 1)
+      const calendar = target.closest('.club-calendar')
+      const next = document.createElement('template')
+      next.innerHTML = renderCalendar()
+      calendar.querySelector('h2').textContent = next.content.querySelector('h2').textContent
+      calendar.querySelector('tbody').replaceWith(next.content.querySelector('tbody'))
+      return
+    }
+    case 'calendarDay': return renderCalendarDay(value)
+    case 'openSprint': {
       const [id, sprintId] = value.split('|')
       const project = visibleProjects().find(item => item.id === id)
       if (!project) return
