@@ -3,6 +3,7 @@ import {
   nextSprintStart, prepareState, projectCategories, sprintStatusConflict, taskStatuses,
 } from './board.js'
 import { demoState, retiredDemoUserId, showcaseProjectIds } from './demo.js'
+import { closeDrawer, setDrawerRoute, setupDialog, setupTabIndicator } from './interactions.js'
 
 const storageKey = 'dsc-boards-v1'
 const initialState = demoState()
@@ -44,8 +45,14 @@ let noticeTimer
 const navigation = document.querySelector('#navigation')
 const profile = document.querySelector('#profile')
 const content = document.querySelector('#content')
+const screen = document.querySelector('#screen')
 const dialog = document.querySelector('#dialog')
 const notice = document.querySelector('#notice')
+const dialogUI = setupDialog(dialog)
+const positionTabIndicator = setupTabIndicator(navigation)
+let tabProject
+let activeTab
+let projectEditors
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -120,11 +127,17 @@ function activeWorkspace() {
 
 function renderTabs(tabs, parent, current) {
   return Object.entries(tabs).map(([id, name]) =>
-    `<a href="${parent}${id === 'board' ? '' : parent.endsWith('/') ? id : '/' + id}"${id === current ? ' aria-current="page"' : ''}>${name}</a>`,
+    `<a data-tab="${id}" href="${parent}${id === 'board' ? '' : '/' + id}"${id === current ? ' aria-current="page"' : ''}>${name}</a>`,
   ).join('')
 }
 
 function renderProfile() {
+  profile.dataset.actor = actorId
+  const currentAvatar = profile.querySelector('.avatar')
+  if (currentAvatar) {
+    currentAvatar.outerHTML = avatar(actorId)
+    return
+  }
   profile.innerHTML = `${avatar(actorId)}<div class="profile-picker">
     <label for="actor">Демо-профиль</label>
     <select id="actor">
@@ -142,23 +155,72 @@ function render() {
   const route = readRoute()
   boardResizeObserver.disconnect()
   if (route.category) department = route.category
-  renderProfile()
-  navigation.innerHTML = route.view === 'project' ? renderTabs(projectTabs, projectPath(route.project), route.tab) : ''
-  navigation.hidden = !navigation.innerHTML
+  if (profile.dataset.actor !== actorId) renderProfile()
+  setDrawerRoute(route.view)
+  const projectUrl = route.project && projectPath(route.project)
+  navigation.hidden = !projectUrl
+  if (projectUrl !== tabProject) {
+    navigation.querySelectorAll('a').forEach(link => link.remove())
+    if (projectUrl) navigation.insertAdjacentHTML('afterbegin', renderTabs(projectTabs, projectUrl, route.tab))
+    positionTabIndicator()
+  } else if (projectUrl && route.tab !== activeTab) {
+    navigation.querySelector('[aria-current]')?.removeAttribute('aria-current')
+    navigation.querySelector(`[data-tab="${route.tab}"]`).setAttribute('aria-current', 'page')
+    positionTabIndicator(true)
+  }
+  tabProject = projectUrl
+  activeTab = route.tab
 
   switch (route.view) {
-    case 'category': content.innerHTML = renderProjectList(route.category); break
-    case 'project': content.innerHTML = renderWorkspace(route.project, route.tab); break
-    case 'calendar': content.innerHTML = pageHeading('Календарь', '#/') + '<p class="empty-state">Пока нет календаря.</p>'; break
-    case 'settings': content.innerHTML = pageHeading('Панель управления', '#/') + '<p class="empty-state">Панель управления пока пуста.</p>'; break
-    case 'history': content.innerHTML = pageHeading('История', '#/') + renderHistory(visibleProjects()); break
-    case 'archive': content.innerHTML = pageHeading('Архив', '#/') + renderArchive(visibleProjects()); break
-    default: content.innerHTML = renderHome()
+    case 'category': screen.innerHTML = renderProjectList(route.category); break
+    case 'project': screen.innerHTML = renderWorkspace(route.project, route.tab); break
+    case 'calendar': screen.innerHTML = pageHeading('Календарь', '#/') + '<p class="empty-state">Пока нет календаря.</p>'; break
+    case 'settings': screen.innerHTML = pageHeading('Панель управления', '#/') + '<p class="empty-state">Панель управления пока пуста.</p>'; break
+    case 'history': screen.innerHTML = pageHeading('История', '#/') + renderHistory(visibleProjects()); break
+    case 'archive': screen.innerHTML = pageHeading('Архив', '#/') + renderArchive(visibleProjects()); break
+    default: screen.innerHTML = renderHome()
   }
+  syncProjectEditors(route.tab === 'board' ? route.project : undefined)
   for (const list of content.querySelectorAll('.cards')) {
     boardResizeObserver.observe(list)
     for (const card of list.children) boardResizeObserver.observe(card)
   }
+}
+
+function syncProjectEditors(project) {
+  const editable = project?.status === 'active' && project.memberIds.includes(actorId)
+  if (projectEditors && projectEditors.id === project?.id) {
+    projectEditors.editable = editable
+    projectEditors.controller?.setEditable(editable)
+    return
+  }
+  projectEditors?.controller?.destroy()
+  projectEditors?.host.remove()
+  projectEditors = undefined
+  if (!project) return
+
+  const host = document.createElement('section')
+  host.className = 'project-editors'
+  host.setAttribute('aria-label', 'Рабочая область проекта')
+  content.append(host)
+  const session = { id: project.id, host, editable }
+  projectEditors = session
+  let attempts = 0
+  const load = async () => {
+    host.innerHTML = '<p class="empty-state" role="status">Загружаем рабочую область…</p>'
+    try {
+      const url = attempts ? `/src/project-editors.js?retry=${attempts}` : '/src/project-editors.js'
+      attempts += 1
+      const { mountProjectEditors } = await import(url)
+      if (projectEditors === session) session.controller = mountProjectEditors(host, `${storageKey}:project:${project.id}`, session.editable)
+    } catch (error) {
+      if (projectEditors !== session) return
+      console.error(error)
+      host.innerHTML = '<p class="empty-state" role="status">Рабочая область не загрузилась.</p><button class="button secondary" type="button">Повторить</button>'
+      host.querySelector('button').addEventListener('click', load, { once: true })
+    }
+  }
+  void load()
 }
 
 function pageHeading(title, back, actions = '') {
@@ -384,11 +446,11 @@ function renderArchive(projects) {
 }
 
 function openDialog(title, body) {
+  if (!dialogUI.canLeave()) return
   dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">${escape(title)}</h2>
     ${button('<span aria-hidden="true">×</span><span class="sr-only">Закрыть</span>', 'close', 'close-button')}</div>
     ${body}<p class="form-error" role="alert"></p>`
-  if (!dialog.open) dialog.showModal()
-  else dialog.querySelector('.close-button').focus()
+  dialogUI.show()
 }
 
 function field(label, control) {
@@ -554,6 +616,7 @@ function renderSprintTeam(workspace) {
       field('Роль', '<input name="role" required maxlength="80">') +
       field('Зона ответственности', '<input name="area" required maxlength="200">'), 'Сохранить') : ''}`)
   fillResponsibility()
+  dialogUI.remember()
 }
 
 function fillResponsibility() {
@@ -668,7 +731,7 @@ document.addEventListener('click', event => {
     case 'sprintTeam':
       scope = value
       return renderSprintTeam(workspace)
-    case 'close': return dialog.close()
+    case 'close': return dialogUI.close()
     case 'confirmComplete': return openDialog('Завершить проект?',
       `<p class="description">После завершения доска, задачи и ${periodText(workspace, 'спринты', 'этапы')} будут доступны для просмотра.</p>
       <div class="dialog-actions">${button('Отмена', 'close', 'button secondary')}${button('Завершить', 'completeWorkspace', 'button primary')}</div>`)
@@ -690,7 +753,7 @@ document.addEventListener('click', event => {
     }
     case 'completeWorkspace':
       if (!commit({ type: action, workspaceId: workspace.id })) return
-      dialog.close()
+      dialogUI.close({ discard: true })
       notify('Проект завершён')
       break
     default: return
@@ -698,12 +761,15 @@ document.addEventListener('click', event => {
   render()
 })
 
-dialog.addEventListener('close', () => { dialogProjectId = undefined })
+dialog.addEventListener('close', () => {
+  if (!dialog.open) dialogProjectId = undefined
+})
 
 document.addEventListener('submit', event => {
   const type = event.target.dataset.type
   if (!type) return
   event.preventDefault()
+  if (dialog.classList.contains('dialog-closing')) return
   const data = new FormData(event.target)
   const change = commit({
     ...Object.fromEntries(data), type, workspaceId: dialogProjectId ?? activeWorkspace()?.id,
@@ -711,6 +777,7 @@ document.addEventListener('submit', event => {
     sprintId: type === 'setResponsibility' ? scope : data.get('sprintId'),
   })
   if (!change) return
+  dialogUI.remember()
   if (type === 'createFolder') location.hash = categoryPath(change.result.id)
   if (type === 'createWorkspace' || type === 'updateWorkspace') location.hash = projectPath(change.result)
   if (type === 'createSprint') scope = change.result.id
@@ -718,18 +785,23 @@ document.addEventListener('submit', event => {
   render()
   if (['addMember', 'transferLead'].includes(type)) renderTeam(activeWorkspace())
   else if (type === 'setResponsibility') renderSprintTeam(activeWorkspace())
-  else if (dialog.open) dialog.close()
+  else dialogUI.close({ discard: true })
   notify(type === 'addMember' ? `${user(data.get('memberId')).name} теперь в команде` : 'Изменения сохранены')
 })
 
 let lastRouteProject = activeWorkspace()?.id
+let lastRouteUrl = location.href
 window.addEventListener('hashchange', () => {
+  if (!dialogUI.close()) {
+    history.replaceState(history.state, '', lastRouteUrl)
+    return
+  }
+  lastRouteUrl = location.href
   const nextProject = activeWorkspace()?.id
   if (nextProject !== lastRouteProject || navSprint) scope = navSprint
   navSprint = undefined
   lastRouteProject = nextProject
-  if (dialog.open) dialog.close()
-  document.querySelector('.main-menu').open = false
+  closeDrawer()
   render()
   window.scrollTo(0, 0)
 })
@@ -737,7 +809,7 @@ window.addEventListener('hashchange', () => {
 window.addEventListener('storage', event => {
   if (event.key !== storageKey) return
   state = readState()
-  if (dialog.open) dialog.close()
+  if (!dialogUI.dirty()) dialogUI.close()
   render()
 })
 

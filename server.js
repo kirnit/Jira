@@ -1,19 +1,40 @@
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/src/app.js', ['src/app.js', 'text/javascript']],
+  ['/src/interactions.js', ['src/interactions.js', 'text/javascript']],
+  ['/vendor/gsap.min.js', ['node_modules/gsap/dist/gsap.min.js', 'text/javascript']],
   ['/src/board.js', ['src/board.js', 'text/javascript']],
   ['/src/demo.js', ['src/demo.js', 'text/javascript']],
   ['/src/styles.css', ['src/styles.css', 'text/css']],
+  ['/src/project-editors.css', ['src/project-editors.css', 'text/css']],
   ['/assets/club-cat.png', ['assets/club-cat.png', 'image/png']],
 ])
 
 const port = Number(process.env.PORT ?? 3000)
+let editorBundle
+function loadEditorBundle() {
+  editorBundle ??= build({
+    entryPoints: [fileURLToPath(new URL('./src/project-editors.js', import.meta.url))],
+    bundle: true,
+    format: 'esm',
+    minify: true,
+    write: false,
+  }).then(({ outputFiles }) => outputFiles[0].contents).catch(error => {
+    editorBundle = undefined
+    throw error
+  })
+  return editorBundle
+}
+
 createServer(async (request, response) => {
   const path = request.url.split('?')[0]
-  const asset = assets.get(path)
+  const isEditor = path === '/src/project-editors.js'
+  const asset = isEditor ? [null, 'text/javascript'] : assets.get(path)
   if (!asset || !['GET', 'HEAD'].includes(request.method)) {
     response.writeHead(404).end()
     return
@@ -21,7 +42,7 @@ createServer(async (request, response) => {
 
   const [file, type] = asset
   try {
-    const body = await readFile(new URL(file, import.meta.url))
+    const body = isEditor ? await loadEditorBundle() : await readFile(new URL(file, import.meta.url))
     response.writeHead(200, {
       'Content-Type': type.startsWith('image/') ? type : type + '; charset=utf-8',
       'X-Content-Type-Options': 'nosniff',
