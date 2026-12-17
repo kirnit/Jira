@@ -73,13 +73,22 @@ const globalTabs = { board: 'Общая доска', backlog: 'Общий бэк
 const projectTabs = { board: 'Доска', backlog: 'Бэклог', history: 'История' }
 const categoryTiles = ['SMM', 'PR', 'D&M', 'EVENTS', 'DSC Lab', 'Хакатоны', 'General']
 const categoryIcons = ['megaphone', 'chat', 'pen', 'ticket', 'flask', 'code', 'folder']
+const departmentIconPaths = {
+  megaphone: '<path d="M3 9v6h6l10 4V5L9 9H3Zm4 6 2 5h3l-2-4.6M22 9v6"/>',
+  flask: '<path d="M9 3h6m-5 0v7L4.8 19a1.4 1.4 0 0 0 1.2 2h12a1.4 1.4 0 0 0 1.2-2L14 10V3M7 16h10"/>',
+  ticket: '<path d="M3 6h18v3a3 3 0 0 0 0 6v3H3v-3a3 3 0 0 0 0-6V6Zm11 2.5v1m0 2v1m0 2v1"/>',
+}
 const shortDate = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short' })
 const fullDate = new Intl.DateTimeFormat('ru', { day: 'numeric', month: 'short', year: 'numeric' })
+const eventTime = new Intl.DateTimeFormat('ru', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 const projectPath = project => '#/projects/' + encodeURIComponent(project.department) + '/' + encodeURIComponent(project.id)
 const categoryPath = category => '#/projects/' + encodeURIComponent(category)
 const taskValue = (workspace, task) => workspace.id + '|' + task.id
-const icon = name => `<span aria-hidden="true" class="tile-icon icon-${name}"></span>`
+const icon = name => departmentIconPaths[name]
+  ? `<svg aria-hidden="true" class="tile-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${departmentIconPaths[name]}</svg>`
+  : `<span aria-hidden="true" class="tile-icon icon-${name}"></span>`
 
 function readRoute() {
   const segments = location.hash.slice(2).split('/').map(segment => {
@@ -122,6 +131,7 @@ const allTasks = projects => projects.flatMap(project => project.tasks.map(task 
 
 function render() {
   const route = readRoute()
+  boardResizeObserver.disconnect()
   if (route.category) department = route.category
   renderProfile()
   navigation.innerHTML = route.view === 'home' ? renderTabs(globalTabs, '#/', route.tab)
@@ -135,6 +145,10 @@ function render() {
     case 'calendar': content.innerHTML = pageHeading('Календарь', '#/') + '<p class="empty-state">Пока нет календаря.</p>'; break
     case 'settings': content.innerHTML = pageHeading('Панель управления', '#/') + '<p class="empty-state">Панель управления пока пуста.</p>'; break
     default: content.innerHTML = renderHome(route.tab)
+  }
+  for (const list of content.querySelectorAll('.cards')) {
+    boardResizeObserver.observe(list)
+    for (const card of list.children) boardResizeObserver.observe(card)
   }
 }
 
@@ -173,7 +187,7 @@ function renderHome(tab) {
   const projects = state.workspaces
   const tasks = allTasks(projects)
   if (tab === 'backlog') return pageHeading('Общий бэклог') + renderBacklog(tasks, true)
-  if (tab === 'history') return pageHeading('История') + renderHistory(projects, true)
+  if (tab === 'history') return pageHeading('История') + renderHistory(projects)
   if (tab === 'archive') return pageHeading('Архив') + renderArchive(projects)
   const latest = historyEntries(projects).filter(({ event }) =>
     event.taskId && Date.now() - Date.parse(event.at) <= 7 * 86_400_000)
@@ -209,6 +223,9 @@ function renderWorkspace(workspace, tab) {
   const tasks = workspace.tasks.filter(task => (task.sprintId || null) === (scope || null) && !task.archivedAt)
   return heading + `<div class="project-layout">
     <section aria-label="Доска задач">
+      ${selectedSprint ? `<div class="sprint-board-context">
+        <strong>${escape(selectedSprint.name)}</strong><span>${dateRange(selectedSprint)}</span>
+      </div>` : ''}
       ${selectedSprint?.goals ? `<p class="board-goals">${escape(selectedSprint.goals)}</p>` : ''}
       ${renderBoard(tasks.map(task => ({ project: workspace, task })))}
     </section>
@@ -223,11 +240,12 @@ function renderWorkspace(workspace, tab) {
 function renderSprintCard(workspace, sprint, manager) {
   const current = sprint.status === 'active'
   const done = sprint.status === 'done'
+  const isSelected = scope === sprint.id
   const nextStatus = current ? 'done' : 'active'
   const conflict = manager ? sprintStatusConflict(workspace, sprint, nextStatus, true) : ''
-  return `<li class="sprint-card${current ? ' current' : ''}${scope === sprint.id ? ' selected-sprint' : ''}">
-    <button type="button" class="sprint-link" data-action="pickSprint" data-value="${escape(sprint.id)}" aria-pressed="${scope === sprint.id}">
-      <strong>${escape(sprint.name)}</strong><small>${dateRange(sprint)}${current ? ' · Текущий' : done ? ' · Завершён' : ''}</small>
+  return `<li class="sprint-card${current ? ' current' : ''}${isSelected ? ' selected-sprint' : ''}">
+    <button type="button" class="sprint-link" data-action="pickSprint" data-value="${escape(sprint.id)}" aria-pressed="${isSelected}">
+      <strong>${escape(sprint.name)}</strong><small>${dateRange(sprint)}${current ? ' · Текущий' : done ? ' · Завершён' : ''}${isSelected ? ' · <span class="sprint-viewed" aria-hidden="true">На доске</span>' : ''}</small>
     </button>
     <details class="sprint-actions"><summary aria-label="Действия · ${escape(sprint.name)}">•••</summary><div>
       ${manager ? `<button type="button" data-action="${current ? 'finishSprint' : 'startSprint'}" data-value="${escape(sprint.id)}"${conflict ? ' disabled' : ''}>
@@ -244,10 +262,28 @@ function renderBoard(entries, global = false) {
     const tasks = entries.filter(({ task }) => task.status === status.id)
     return `<section class="column ${status.tone}">
       <h2>${statusLabel(status)}<span class="count">${tasks.length}</span></h2>
-      <div class="cards">${tasks.length ? tasks.map(({ project, task }) => renderTask(project, task, global)).join('') : '<p class="empty">Нет задач</p>'}</div>
+      <div class="cards" role="group" aria-label="Задачи — ${escape(status.name)}">${tasks.length ? tasks.map(({ project, task }) => renderTask(project, task, global)).join('') : '<p class="empty">Нет задач</p>'}</div>
     </section>`
   }).join('')}</div>`
 }
+
+function updateBoardOverflow(list) {
+  const maxScroll = list.scrollHeight - list.clientHeight
+  list.closest('.column').classList.toggle('has-more-cards', maxScroll - list.scrollTop > 1)
+  if (maxScroll > 1) list.tabIndex = 0
+  else list.removeAttribute('tabindex')
+}
+
+const boardResizeObserver = new ResizeObserver(entries => {
+  const lists = new Set(entries.map(({ target }) => target.closest('.cards')))
+  for (const list of lists) {
+    if (list?.isConnected) updateBoardOverflow(list)
+  }
+})
+
+content.addEventListener('scroll', event => {
+  if (event.target.matches('.cards')) updateBoardOverflow(event.target)
+}, { capture: true, passive: true })
 
 function statusLabel(status) {
   return `<span class="status-label ${status.tone}"><span class="status-dot" aria-hidden="true"></span>${status.name}</span>`
@@ -279,14 +315,15 @@ function renderTask(workspace, task, global = false) {
 function renderBacklog(entries, global = false) {
   const backlog = entries.filter(({ task }) => !task.sprintId && !task.archivedAt && task.status !== 'done')
   if (!backlog.length) return '<p class="empty-state">Нет задач без спринта.</p>'
-  return `<div class="backlog">
-    <div class="backlog-line backlog-heading" aria-hidden="true"><span>Задача</span><span>Исполнитель</span><span>Статус</span><span>Срок</span></div>
+  return `<div class="backlog${global ? ' global-backlog' : ''}">
+    <div class="backlog-line backlog-heading" aria-hidden="true"><span>Задача</span>${global ? '<span class="backlog-project">Проект</span>' : ''}<span>Исполнитель</span><span>Статус</span><span>Срок</span></div>
     <ul class="records">${backlog.map(({ project, task }) => `<li class="record backlog-line">
       <div class="backlog-title">
         ${button(escape(task.name), 'taskDetail', 'card-title', taskValue(project, task))}
-        ${global ? `<small>${escape(project.name)}</small>` : ''}
+        ${global ? `<small class="backlog-project-caption">${escape(project.name)}</small>` : ''}
         ${blockerLabel(blockers(project, task))}
       </div>
+      ${global ? `<span class="backlog-project">${escape(project.name)}</span>` : ''}
       <span class="backlog-person person">${avatar(task.assigneeId)}${escape(user(task.assigneeId).name)}</span>
       ${statusLabel(taskStatuses.find(item => item.id === task.status))}
       <span class="backlog-due">${dueDate(task) || '<span aria-label="Без срока">—</span>'}</span>
@@ -311,9 +348,31 @@ function renderHistoryRows(entries, global) {
   }).join('')}</ul>`
 }
 
-function renderHistory(projects, global = false) {
+function renderHistory(projects) {
   const entries = historyEntries(projects)
-  return entries.length ? renderHistoryRows(entries, global) : '<p class="empty-state">Здесь появятся изменения задач и спринтов.</p>'
+  if (!entries.length) return '<p class="empty-state">Здесь появятся изменения задач и спринтов.</p>'
+
+  const days = new Map()
+  for (const entry of entries) {
+    const date = new Date(entry.event.at)
+    const day = date.toDateString()
+    if (!days.has(day)) days.set(day, { date, entries: [] })
+    days.get(day).entries.push(entry)
+  }
+  return Array.from(days.values(), ({ date, entries }) => `<section class="history-day">
+    <h2>${fullDate.format(date)}</h2>
+    <ul class="records">${entries.map(({ project, event }) => {
+      const task = project.tasks.find(item => item.id === event.taskId)
+      const subject = task
+        ? button(escape(task.name), 'taskDetail', 'card-title', taskValue(project, task))
+        : event.subject ? `<strong>${escape(event.subject)}</strong>` : ''
+      return `<li class="record history-record journal-row">
+        <div class="journal-event">${subject ? `${subject}<small>${escape(event.label)}</small>` : `<strong>${escape(event.label)}</strong>`}</div>
+        <div class="journal-context"><span>${escape(user(event.actorId).name)}</span><small>${escape(project.name)}</small></div>
+        <time datetime="${escape(event.at)}">${eventTime.format(new Date(event.at))}</time>
+      </li>`
+    }).join('')}</ul>
+  </section>`).join('')
 }
 
 function renderArchive(projects) {
@@ -461,9 +520,9 @@ function renderTeam(workspace) {
   ).map(person => person.id)
   const otherMembers = workspace.memberIds.filter(id => id !== workspace.leadId)
   openDialog('Команда', `
-    ${manager ? `<section class="project-team-add" aria-labelledby="add-member-title">
+    ${manager && available.length ? `<section class="project-team-add" aria-labelledby="add-member-title">
       <h3 id="add-member-title">Добавить участника</h3>
-      ${available.length ? `<form class="inline-form" data-type="addMember">
+      <form class="inline-form" data-type="addMember">
         <div class="field"><label for="project-member">Участник · ${escape(workspace.department)}</label>
           <select name="memberId" id="project-member" required>
             <option value="" selected disabled>Выберите участника</option>
@@ -471,10 +530,11 @@ function renderTeam(workspace) {
           </select>
         </div>
         <button class="button primary">Добавить в команду</button>
-      </form>` : '<p class="description">Все доступные участники уже в команде проекта.</p>'}
+      </form>
     </section>` : ''}
     <ul class="team-list">${workspace.memberIds.map(id => `<li class="person">${avatar(id)}<div><span>${escape(user(id).name)}</span><small>${escape(departmentLabel(user(id)))}</small></div>
       <span class="badge gray">${id === workspace.leadId ? 'Тимлид' : 'Участник'}</span></li>`).join('')}</ul>
+    ${manager && !available.length ? '<p class="team-availability">Все доступные участники уже в команде проекта.</p>' : ''}
     ${manager && otherMembers.length ? `<form class="inline-form" data-type="transferLead">
       ${field('Передать роль тимлида', `<select name="memberId">${memberOptions(otherMembers)}</select>`)}
       <button class="button secondary">Передать</button></form>` : ''}
