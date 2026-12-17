@@ -1,7 +1,9 @@
 import { createServer } from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { createMaterialsStore, serveMaterials } from './src/materials-api.js'
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
@@ -16,10 +18,13 @@ const assets = new Map([
 ])
 
 const port = Number(process.env.PORT ?? 3000)
+const materialsPath = process.env.DSC_MATERIALS_DB ?? fileURLToPath(new URL('./.data/materials.sqlite', import.meta.url))
+if (materialsPath !== ':memory:') await mkdir(dirname(materialsPath), { recursive: true })
+const materials = createMaterialsStore(materialsPath)
 let editorBundle
 function loadEditorBundle() {
   editorBundle ??= build({
-    entryPoints: [fileURLToPath(new URL('./src/project-editors.js', import.meta.url))],
+    entryPoints: [fileURLToPath(new URL('./src/materials.js', import.meta.url))],
     bundle: true,
     format: 'esm',
     minify: true,
@@ -33,6 +38,7 @@ function loadEditorBundle() {
 
 createServer(async (request, response) => {
   const path = request.url.split('?')[0]
+  if (path === '/api/materials') return serveMaterials(request, response, materials)
   const isEditor = path === '/src/project-editors.js'
   const asset = isEditor ? [null, 'text/javascript'] : assets.get(path)
   if (!asset || !['GET', 'HEAD'].includes(request.method)) {

@@ -1,4 +1,6 @@
-import { control, editorStorage } from './editor-controls.js'
+import { control } from './editor-controls.js'
+import { editorStorage } from './materials-save.js'
+import { StaticCanvas } from 'fabric'
 import { drawingMarkup, mountDrawing } from './project-drawing.js'
 import { notesMarkup, mountNotes } from './project-notes.js'
 
@@ -88,43 +90,65 @@ function setupFullscreen(host, dialog, signal) {
   return () => { if (dialog.open) dialog.close(); restore() }
 }
 
-export function mountProjectEditors(host, key, initialEditable) {
+
+export function mountEditorFrames(host, split) {
   const events = new AbortController()
   const { signal } = events
-  host.innerHTML = `
-    ${panelMarkup('drawing', 'Рабочее полотно', drawingMarkup())}
-    <div class="editor-separator" role="separator" aria-label="Ширина рабочего полотна" aria-orientation="vertical"
-      aria-controls="editor-drawing-panel editor-notes-panel" aria-valuemin="38" aria-valuemax="75" aria-valuenow="70" tabindex="0"></div>
-    ${panelMarkup('notes', 'Заметки', notesMarkup())}
-    <dialog class="editor-fullscreen"></dialog>`
-  const drawingPanel = host.querySelector('.editor-drawing')
-  const notesPanel = host.querySelector('.editor-notes')
-  drawingPanel.id = 'editor-drawing-panel'
-  notesPanel.id = 'editor-notes-panel'
-  const drawingStorage = editorStorage(key + ':drawing', drawingPanel, signal)
-  const notesStorage = editorStorage(key + ':notes', notesPanel, signal)
-  const drawing = mountDrawing(drawingPanel, drawingStorage, signal, initialEditable)
-  let notes
+  const dialog = document.createElement('dialog')
+  dialog.className = 'editor-fullscreen'
+  host.append(dialog)
+  const separator = host.querySelector('.editor-separator')
+  if (split) setupSplitter(host, separator, signal)
+  const closeFullscreen = setupFullscreen(host, dialog, signal)
+  return () => { closeFullscreen(); events.abort() }
+}
+
+export function mountMaterialEditor(host, doc, { request, actorId, editable }) {
+  const events = new AbortController()
+  const { signal } = events
+  const drawing = doc.type === 'canvas'
+  host.innerHTML = drawing
+    ? panelMarkup('drawing', 'Рабочее полотно', drawingMarkup())
+    : panelMarkup('notes', 'Заметки', notesMarkup())
+  const panel = host.firstElementChild
+  let editor
   try {
-    notes = mountNotes(notesPanel, notesStorage, signal, initialEditable)
+    const storage = editorStorage(doc, actorId, request, panel, signal, editable)
+    editor = drawing ? mountDrawing(panel, storage, signal, editable) : mountNotes(panel, storage, signal, editable)
   } catch (error) {
-    drawing.destroy()
     events.abort()
     throw error
   }
-  setupSplitter(host, host.querySelector('.editor-separator'), signal)
-  const closeFullscreen = setupFullscreen(host, host.querySelector('.editor-fullscreen'), signal)
+  return () => { editor.destroy(); events.abort() }
+}
 
-  return {
-    setEditable(value) {
-      drawing.setEditable(value)
-      notes.setEditable(value)
-    },
-    destroy() {
-      closeFullscreen()
-      drawing.destroy()
-      notes.destroy()
-      events.abort()
-    },
+export async function renderMaterialPreview(element, document, signal) {
+  if (!document.content?.scene?.objects?.length) {
+    element.textContent = 'Пустое полотно'
+    return
+  }
+  const canvasElement = element.ownerDocument.createElement('canvas')
+  canvasElement.setAttribute('aria-hidden', 'true')
+  element.replaceChildren(canvasElement)
+  const canvas = new StaticCanvas(canvasElement, { width: 420, height: 172 })
+  try {
+    await canvas.loadFromJSON(document.content.scene, undefined, { signal })
+    if (signal.aborted) return
+    const bounds = canvas.getObjects().map(object => object.getBoundingRect())
+    const left = Math.min(...bounds.map(box => box.left))
+    const right = Math.max(...bounds.map(box => box.left + box.width))
+    const top = Math.min(...bounds.map(box => box.top))
+    const bottom = Math.max(...bounds.map(box => box.top + box.height))
+    const zoom = Math.min(1.5, (canvas.width - 32) / (right - left || 1), (canvas.height - 28) / (bottom - top || 1))
+    canvas.setViewportTransform([zoom, 0, 0, zoom,
+      (canvas.width - (left + right) * zoom) / 2, (canvas.height - (top + bottom) * zoom) / 2,
+    ])
+    canvas.renderAll()
+    const preview = element.ownerDocument.createElement('img')
+    preview.src = canvas.toDataURL()
+    preview.alt = ''
+    element.replaceChildren(preview)
+  } finally {
+    await canvas.dispose()
   }
 }

@@ -76,7 +76,7 @@ function avatar(id) {
   return `<span class="avatar ${person.tone}" title="${escape(person.name)}" aria-hidden="true">${escape(initials(person.name))}</span>`
 }
 
-const projectTabs = { board: 'Доска', backlog: 'Бэклог', history: 'История' }
+const projectTabs = { board: 'Доска', backlog: 'Бэклог', history: 'История', materials: 'Материалы' }
 const mainDepartments = [
   ['D&M', 'pen'], ['PR', 'chat'], ['SMM', 'megaphone'], ['EVENTS', 'ticket'],
 ]
@@ -109,13 +109,13 @@ function readRoute() {
   const segments = location.hash.slice(2).split('/').map(segment => {
     try { return decodeURIComponent(segment) } catch { return '' }
   })
-  const [section, category, id, tab] = segments
+  const [section, category, id, tab, documentId] = segments
   if (['calendar', 'settings', 'history', 'archive'].includes(section)) return { view: section }
   if (section === 'projects') {
     if (category === labDepartment && !canUseCategory(state, user(actorId), category)) return { view: 'home' }
     if (!projectCategories.includes(category) && !visibleFolders().some(folder => folder.id === category)) return { view: 'home' }
     const project = visibleProjects().find(item => item.id === id && item.department === category)
-    if (project) return { view: 'project', category, project, tab: Object.hasOwn(projectTabs, tab) ? tab : 'board' }
+    if (project) return { view: 'project', category, project, tab: Object.hasOwn(projectTabs, tab) ? tab : 'board', documentId }
     return { view: 'category', category }
   }
   return { view: 'home' }
@@ -180,30 +180,37 @@ function render() {
     case 'archive': screen.innerHTML = pageHeading('Архив', '#/') + renderArchive(visibleProjects()); break
     default: screen.innerHTML = renderHome()
   }
-  syncProjectEditors(route.tab === 'board' ? route.project : undefined)
+  syncProjectEditors(route)
   for (const list of content.querySelectorAll('.cards')) {
     boardResizeObserver.observe(list)
     for (const card of list.children) boardResizeObserver.observe(card)
   }
 }
 
-function syncProjectEditors(project) {
-  const editable = project?.status === 'active' && project.memberIds.includes(actorId)
-  if (projectEditors && projectEditors.id === project?.id) {
-    projectEditors.editable = editable
-    projectEditors.controller?.setEditable(editable)
+function syncProjectEditors({ project, tab, documentId }) {
+  const options = project && ['board', 'materials'].includes(tab) ? {
+    project, tab, documentId, actorId, sprintId: scope,
+    projectUrl: projectPath(project), isStages: isHackathon(project),
+    editable: project.status === 'active' && project.memberIds.includes(actorId),
+    folder: state.folders?.find(item => item.id === project.department),
+    authors: Object.fromEntries(state.users.map(person => [person.id, person.name])),
+  } : null
+  const key = options && JSON.stringify([project.id, tab, documentId, actorId, options.editable])
+  if (projectEditors && projectEditors.key === key) {
+    projectEditors.options = options
+    projectEditors.controller?.update(options)
     return
   }
   projectEditors?.controller?.destroy()
   projectEditors?.host.remove()
   projectEditors = undefined
-  if (!project) return
+  if (!options) return
 
   const host = document.createElement('section')
-  host.className = 'project-editors'
+  host.className = 'project-materials'
   host.setAttribute('aria-label', 'Рабочая область проекта')
   content.append(host)
-  const session = { id: project.id, host, editable }
+  const session = { key, host, options }
   projectEditors = session
   let attempts = 0
   const load = async () => {
@@ -211,8 +218,8 @@ function syncProjectEditors(project) {
     try {
       const url = attempts ? `/src/project-editors.js?retry=${attempts}` : '/src/project-editors.js'
       attempts += 1
-      const { mountProjectEditors } = await import(url)
-      if (projectEditors === session) session.controller = mountProjectEditors(host, `${storageKey}:project:${project.id}`, session.editable)
+      const { mountMaterials } = await import(url)
+      if (projectEditors === session) session.controller = mountMaterials(host, session.options)
     } catch (error) {
       if (projectEditors !== session) return
       console.error(error)
@@ -270,6 +277,7 @@ function renderHome() {
 }
 
 function renderWorkspace(workspace, tab) {
+  if (tab === 'materials') return pageHeading(workspace.name, categoryPath(workspace.department))
   const manager = canManage(workspace)
   const periods = periodText(workspace, 'Спринты', 'Этапы')
   const sprints = [...workspace.sprints].sort((a, b) => b.start.localeCompare(a.start))
