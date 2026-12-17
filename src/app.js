@@ -1,7 +1,8 @@
 import { blockers, canJoinProject, departments, nextSprintStart, projectCategories } from './board.js'
 import {
-  applyFlowAction, canEditProject, canManageClubTask, createFlowDemo, currentSprint,
-  dayKey, flowStatuses, nextSprint, recentTasksFor, rememberRecentTask, taskMoveError,
+  applyFlowAction, canAttachTaskPdf, canEditProject, canManageClubTask, canScheduleClubTask, createFlowDemo,
+  currentSprint, dayKey, flowStatuses, historyEventIcon, maxPdfSize, nextSprint, recentTasksFor,
+  rememberRecentTask, taskAssignees, taskDeadlineState, taskGraph, taskMoveError,
 } from './flow.js'
 
 const storageKey = 'dsc-flow-v1'
@@ -11,6 +12,7 @@ const dialog = document.querySelector('#dialog')
 const notice = document.querySelector('#notice')
 const dateFormatter = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' })
 const fullDateFormatter = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' })
+const timeFormatter = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 const monthFormatter = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric' })
 
 const icons = {
@@ -30,13 +32,24 @@ const icons = {
   ticket: '<path d="M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4zm12 2v2m0 2v2"/>',
   lab: '<path d="M9 3h6m-5 0v7l-6 9a1 1 0 0 0 1 2h14a1 1 0 0 0 1-2l-6-9V3M7 15h10"/>',
   code: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-14-4 16"/>',
+  network: '<path d="m8.6 10.1 6.8-4.2m-6.8 8 6.8 4.2"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="4.3" r="3"/><circle cx="18" cy="19.7" r="3"/>',
+  file: '<path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm7 0v5h5m-10 5h6m-6 4h6"/>',
+  backlog: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zm0 0v5h5M9 10h.1m3 0H15m-6 4h.1m3 0H15m-6 4h.1m3 0H15"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  cross: '<path d="m6 6 12 12M18 6 6 18"/>',
+  transfer: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
+  edit: '<path d="m14 6 4 4M5 19l1-5L16.5 3.5a2.8 2.8 0 0 1 4 4L10 18z"/>',
+  play: '<path d="m8 5 12 7-12 7z"/>',
+  person: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 5 0 0 1 14 0v1"/>',
+  eye: '<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/>',
+  activity: '<path d="M4 7h16M4 12h16M4 17h11"/>',
 }
 const categoryIcons = { SMM: 'smm', PR: 'pr', 'D&M': 'design', EVENTS: 'ticket',
-  'DSC Lab': 'lab', 'Хакатоны': 'code', General: 'folder' }
+  'DSC Lab': 'lab', 'Хакатоны': 'code', General: 'network' }
 const categories = Object.keys(categoryIcons)
 const roleNames = { 'club-head': 'Хэд клуба', 'department-head': 'Хэд департамента', member: 'Участник' }
 const homeTabs = { home: 'Главная', board: 'Быстрая доска', backlog: 'Быстрый бэклог', history: 'История' }
-const projectTabs = { board: 'Доска', backlog: 'Бэклог', history: 'История' }
+const projectTabs = { board: 'Доска', backlog: 'Бэклог', graph: 'Граф задач', history: 'История' }
 
 let state = readState()
 let actorId = sessionStorage.getItem('dsc-flow-profile') || 'ivan'
@@ -52,6 +65,9 @@ let sort = { key: 'date', direction: -1 }
 let calendar = new Date()
 let drag = null
 let noticeTimer
+let openTaskRef = null
+let graphObserver
+let pdfDatabase
 
 function readState() {
   try {
@@ -87,7 +103,7 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
 const user = id => state.users.find(person => person.id === id)
 const actor = () => user(actorId) ?? user('ivan') ?? state.users[0]
 const personName = id => user(id)?.name ?? 'Без исполнителя'
-const shortName = id => personName(id).split(' ')[0]
+const shortName = id => user(id)?.name.split(' ')[0] ?? 'Без исполнителя'
 const dateValue = value => new Date(value.length === 10 ? value + 'T12:00:00' : value)
 const formatDate = value => value ? dateFormatter.format(dateValue(value)) : 'Без срока'
 const formatFullDate = value => value ? fullDateFormatter.format(dateValue(value)) : '—'
@@ -96,8 +112,9 @@ const pathTo = (page, id) => '#' + page + (id ? '/' + encodeURIComponent(id) : '
 const tabPath = (project, tab) => pathTo(project ? 'project' : 'home', project?.id) +
   (tab === (project ? 'board' : 'home') ? '' : '?tab=' + encodeURIComponent(tab))
 const taskKey = (project, task) => (project?.id ?? '') + ':' + task.id
-const taskLink = (project, task) => pathTo(project ? 'project' : 'home', project?.id) +
-  '?task=' + encodeURIComponent(task.id)
+const statusName = task => flowStatuses.find(status => status.id === task.status)?.name ?? '—'
+const selectedSprint = project => project.sprints.find(sprint => sprint.id === viewedSprintId) ||
+  currentSprint(project) || nextSprint(project)
 
 function icon(name, size = 22) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -129,8 +146,8 @@ function tabBar(tabs, selected) {
 function renderHeader(route) {
   const wasOpen = header.querySelector('.account')?.open
   header.innerHTML = `<div class="brand-row shell">
-    <a class="brand" href="#home" aria-label="DSC Flow, главная"><span>DSC <b>Flow</b></span>
-      <span class="mascot" aria-hidden="true"><img src="/src/cat.png" alt=""></span></a>
+    <div class="brand"><a class="brand-name" href="#home" aria-label="DSC Flow, главная">DSC <b>Flow</b></a>
+      <span class="mascot" aria-hidden="true"><img src="/src/cat.png" alt=""></span></div>
     <details class="account"${wasOpen ? ' open' : ''}>
       <summary class="icon-button menu-button" aria-label="Меню профиля">${icon('menu')}</summary>
       <div class="account-panel glass">
@@ -226,54 +243,127 @@ function projectRow(project) {
 
 function renderProject(project) {
   const lead = canEditProject(actor(), project)
-  const current = currentSprint(project)
-  const viewingArchive = project.sprints.find(item => item.id === viewedSprintId && item.status === 'done')
-  const shown = viewingArchive || current
-  const actions = lead ? button('Редактировать проект', 'project-form') +
-    (projectTab === 'backlog' || (projectTab === 'board' && current && !viewingArchive)
+  const shown = selectedSprint(project)
+  const actions = lead ? (projectTab === 'board' ? button('Редактировать проект', 'project-form') : '') +
+    (projectTab === 'backlog' || (projectTab === 'board' && shown && ['active', 'planned'].includes(shown.status))
       ? button(icon('plus') + ' Новая задача', 'task-form', 'button primary') : '') : ''
   const title = heading(project.name, pathTo('category', project.department), actions, project.description)
   if (projectTab === 'backlog') return title + backlog(project.tasks.filter(task => !task.sprintId && task.status !== 'done'), project)
+  if (projectTab === 'graph') return title + renderTaskGraph(project)
   if (projectTab === 'history') return title + history(project)
   const panel = shown
-    ? `${viewingArchive ? `<div class="archive-view"><span>Спринт из архива · ${escape(shown.name)}</span>
-      ${button('К текущему спринту', 'archive-view', 'text-button')}</div>` : ''}
+    ? `${['done', 'planned'].includes(shown.status) ? `<div class="archive-view"><span>
+      ${shown.status === 'done' ? 'Спринт из архива' : 'Запланирован'} · ${escape(shown.name)}</span>
+      ${currentSprint(project) ? button('К текущему спринту', 'sprint-view', 'text-button') : ''}</div>` : ''}
       ${board(project.tasks.filter(task => task.sprintId === shown.id), project)}`
     : sprintEmptyState(project, lead)
-  return `${title}<div class="project-layout"><div>${panel}</div>${sprintSidebar(project, current, lead)}</div>`
+  return `${title}<div class="project-layout"><div>${panel}</div>${sprintSidebar(project, shown, lead)}</div>`
+}
+
+function renderTaskGraph(project) {
+  const { levels, edges, parents, independent, unresolved } = taskGraph(project.tasks)
+  if (!project.tasks.length) return empty('Граф появится после создания задач.')
+  const tasks = new Map(project.tasks.map(task => [task.id, task]))
+  const node = task => {
+    const predecessors = parents.get(task.id)?.map(id => tasks.get(id).name)
+    return `<button type="button" class="graph-node glass${deadlineClass(task)}" data-action="task-detail"
+      data-value="${escape(taskKey(project, task))}" data-node="${escape(task.id)}">
+      <strong>${escape(task.name)}</strong><span class="graph-status">
+        <span class="status-dot ${escape(task.status)}"></span>${statusName(task)}</span>
+      ${taskDeadlineState(task) ? deadline(task) : ''}
+      ${predecessors ? `<span class="visually-hidden">Зависит от задач: ${escape(predecessors.join(', '))}</span>` : ''}
+    </button>`
+  }
+  const linked = unresolved.length ? [...levels, unresolved] : levels
+  const layerById = new Map(linked.flatMap((layer, index) => layer.map(task => [task.id, index])))
+  const resolvedIds = new Set(levels.flatMap(layer => layer.map(task => task.id)))
+  const graphEdges = edges.filter(({ to }) => resolvedIds.has(to))
+  const hasLongEdges = graphEdges.some(({ from, to }) => layerById.get(to) - layerById.get(from) > 1)
+  return `<section class="task-graph glass" aria-label="Граф задач">
+    ${linked.length ? `<p class="muted">Стрелка ведёт от задачи-предшественника к зависимой задаче.</p>
+      <div class="graph-scroll" tabindex="0" aria-label="Связи задач">
+        <div class="graph-layout${hasLongEdges ? ' graph-long-edges' : ''}">
+          <svg class="graph-edges" aria-hidden="true"><defs><marker id="graph-arrow" markerWidth="7" markerHeight="7"
+            refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L6 3.5 L0 7Z"/></marker></defs>
+            ${graphEdges.map(({ from, to }) =>
+              `<path data-from="${escape(from)}" data-to="${escape(to)}" data-span="${layerById.get(to) - layerById.get(from)}"
+                marker-end="url(#graph-arrow)"/>`).join('')}
+          </svg>
+          ${linked.map(layer => `<div class="graph-level">${layer.map(node).join('')}</div>`).join('')}
+        </div>
+      </div>
+      ${unresolved.length ? '<p class="muted">Часть связей образует цикл. Предшественники указаны в описании задач.</p>' : ''}
+    ` : ''}
+    ${independent.length ? `<div class="graph-independent"><h2>Без зависимостей</h2>
+      <div>${independent.map(node).join('')}</div></div>` : ''}
+  </section>`
+}
+
+function drawGraphEdges(layout) {
+  const origin = layout.getBoundingClientRect()
+  const nodes = new Map([...layout.querySelectorAll('[data-node]')].map(node =>
+    [node.dataset.node, node.getBoundingClientRect()]))
+  let lane = 0
+  for (const edge of layout.querySelectorAll('[data-from]')) {
+    const from = nodes.get(edge.dataset.from)
+    const to = nodes.get(edge.dataset.to)
+    const x1 = from.right - origin.left + 2
+    const x2 = to.left - origin.left - 3
+    const y1 = from.top - origin.top + from.height / 2
+    const y2 = to.top - origin.top + to.height / 2
+    const bend = (x1 + x2) / 2
+    if (Number(edge.dataset.span) > 1) {
+      const top = 14 + (lane++ % 5) * 5
+      edge.setAttribute('d', `M${x1} ${y1} H${x1 + 12} Q${x1 + 18} ${y1} ${x1 + 18} ${y1 - 6}
+        V${top + 6} Q${x1 + 18} ${top} ${x1 + 24} ${top} H${x2 - 24}
+        Q${x2 - 18} ${top} ${x2 - 18} ${top + 6} V${y2 - 6}
+        Q${x2 - 18} ${y2} ${x2 - 12} ${y2} H${x2}`)
+    } else {
+      edge.setAttribute('d', `M${x1} ${y1} C${bend} ${y1} ${bend} ${y2} ${x2} ${y2}`)
+    }
+  }
 }
 
 function sprintEmptyState(project, canAddSprint) {
   const noSprints = !project.sprints.length
   const text = noSprints && canAddSprint ? 'Создайте свой первый спринт!'
     : noSprints ? 'В проекте пока нет спринтов' : 'Сейчас нет активного спринта'
-  if (canAddSprint && !nextSprint(project)) {
+  if (canAddSprint) {
     return button(icon('calendar', 36) + `<strong>${text}</strong>` +
       (noSprints ? '' : '<span>Создать спринт</span>'), 'sprint-form', 'first-sprint first-sprint-action glass')
   }
   return `<div class="first-sprint glass">${icon('calendar', 36)}<h2>${text}</h2></div>`
 }
 
-function sprintSidebar(project, current, lead) {
+function sprintSidebar(project, shown, lead) {
+  const current = currentSprint(project)
   const archived = project.sprints.filter(sprint => sprint.status === 'done').sort((a, b) => b.start.localeCompare(a.start))
-  const upcoming = !current && nextSprint(project)
-  const shown = current || upcoming
+  const planned = project.sprints.filter(sprint => sprint.status === 'planned').sort((a, b) => a.start.localeCompare(b.start))
   return `<aside class="sprint-sidebar" aria-label="Спринты"><div class="sprint-heading"><h2>Спринты</h2>
     ${lead ? button(icon('plus'), 'sprint-form', 'icon-button', '', 'Добавить спринт') : ''}</div>
-    ${shown ? `<article class="sprint-card glass ${current ? 'current card-surface' : ''}"><div>
-      <p class="sprint-state">${current ? 'Активный спринт' : 'Следующий спринт'}</p>
-      <h3>${current ? button(escape(shown.name), 'archive-view', 'sprint-title card-link') : escape(shown.name)}</h3>
-      <p>${dateRange(shown)}</p></div>
-      ${lead && current ? `<details class="sprint-menu card-action"><summary class="icon-button" aria-label="Действия спринта">•••</summary>
+    ${current ? `<article class="sprint-card glass card-surface${shown === current ? ' current' : ''}"><div>
+      <p class="sprint-state">Активный спринт</p>
+      <h3>${button(escape(current.name), 'sprint-view', 'sprint-title card-link', current.id)}</h3>
+      <p>${dateRange(current)}</p></div>
+      ${lead ? `<details class="sprint-menu card-action"><summary class="icon-button" aria-label="Действия спринта">•••</summary>
         <div class="menu-popover glass">${button('Завершить спринт', 'finish-sprint', 'menu-action', current.id)}</div></details>`
-        : lead && upcoming ? button('Начать спринт', 'start-sprint', 'text-button', upcoming.id) : ''}</article>` : ''}
+        : ''}</article>` : ''}
+    ${planned.length ? `<section class="sprint-planned"><h3>Запланированные</h3>
+      <div class="sprint-archive">${planned.map((sprint, index) => `<div class="sprint-plan glass">
+        ${sprintRecord(sprint, shown)}
+        ${!current && lead && index === 0 ? button('Начать спринт', 'start-sprint', 'text-button', sprint.id) : ''}
+      </div>`).join('')}</div></section>` : ''}
     <details class="archive-section glass" data-disclosure="sprints"${expandedSprints ? ' open' : ''}>
       <summary>${icon('archive')} Архив спринтов <span class="count">${archived.length}</span></summary>
-      <div class="archive-content sprint-archive">${archived.length ? archived.map(sprint =>
-        `<button type="button" class="sprint-record" data-action="archive-view" data-value="${escape(sprint.id)}"
-          aria-pressed="${viewedSprintId === sprint.id}"><strong>${escape(sprint.name)}</strong>
-          <span>${dateRange(sprint)}</span></button>`).join('') : empty('Завершённых спринтов пока нет.')}</div>
+      <div class="archive-content sprint-archive">${archived.length ? archived.map(sprint => sprintRecord(sprint, shown)).join('')
+        : empty('Завершённых спринтов пока нет.')}</div>
     </details></aside>`
+}
+
+function sprintRecord(sprint, shown) {
+  return `<button type="button" class="sprint-record" data-action="sprint-view" data-value="${escape(sprint.id)}"
+    aria-pressed="${shown === sprint}"><strong>${escape(sprint.name)}</strong>
+    <span>${dateRange(sprint)}</span></button>`
 }
 
 function board(tasks, project = null) {
@@ -288,14 +378,26 @@ function board(tasks, project = null) {
   }).join('')}</div></div>`
 }
 
+const deadlineLabels = { urgent: 'Меньше суток', overdue: 'Просрочено' }
+
+function deadlineClass(task) {
+  return taskDeadlineState(task) ? ' deadline-alert' : ''
+}
+
+function deadline(task) {
+  const label = deadlineLabels[taskDeadlineState(task)]
+  return task.due ? `<time datetime="${escape(task.due)}"${label ? ' class="deadline-time"' : ''}>
+    ${formatDate(task.due)}${label ? ` · ${label}` : ''}</time>` : 'Без срока'
+}
+
 function taskCard(task, project) {
   const draggable = flowStatuses.some(status => status.id !== task.status && !taskMoveError(actor(), task, project, status.id))
   const archive = !project && task.status === 'done' && canManageClubTask(actor(), task)
-  return `<article class="task-card card-surface" data-card="${escape(taskKey(project, task))}" draggable="${draggable}">
+  return `<article class="task-card card-surface${deadlineClass(task)}" data-card="${escape(taskKey(project, task))}" draggable="${draggable}">
     <div class="task-card-top">${button(`<span>${escape(task.name)}</span>`, 'task-detail', 'card-title card-link', taskKey(project, task))}
       ${draggable ? '<span class="grip" aria-hidden="true">⠿</span>' : ''}</div>
     <div class="task-meta"><span>${escape(shortName(task.assigneeId))}</span>
-      ${task.due ? `<time>${icon('calendar', 14)} ${formatDate(task.due)}</time>`
+      ${task.due ? deadline(task)
         : task.updatedAt ? `<span>${relativeDate(task.updatedAt)}</span>` : ''}</div>
     ${archive ? button(icon('archive', 16) + ' В архив', 'archive-task', 'text-button card-action', task.id) : ''}</article>`
 }
@@ -304,21 +406,25 @@ function backlog(tasks, project = null) {
   const sprint = project && currentSprint(project)
   return taskList(tasks, project, 'В бэклоге пока нет задач.', task => {
     const canSchedule = project ? sprint && canEditProject(actor(), project)
-      : canManageClubTask(actor(), task) || actor().id === task.assigneeId
+      : canScheduleClubTask(actor(), task)
     return canSchedule ? button(project ? 'В спринт' : 'На доску', 'schedule-task', 'button card-action', task.id) : ''
-  })
+  }, 'backlog')
 }
 
 function empty(message) {
   return `<p class="empty glass">${message}</p>`
 }
 
-function taskList(tasks, project, message, action = () => '') {
+function taskList(tasks, project, message, action = () => '', itemIcon = 'task') {
   if (!tasks.length) return empty(message)
-  return `<ul class="task-list glass">${tasks.map(task => `<li class="card-surface" data-task-row="${escape(taskKey(project, task))}"><div class="list-copy">${icon('task')}
+  return `<ul class="task-list glass">${tasks.map(task => `<li class="card-surface${deadlineClass(task)}" data-task-row="${escape(taskKey(project, task))}"><div class="list-copy">${listIcon(itemIcon)}
     <div>${button(escape(task.name), 'task-detail', 'row-title card-link', taskKey(project, task))}
-      <p>${escape(personName(task.assigneeId))} · ${formatDate(task.due)}</p></div></div>
+      <p>${escape(personName(task.assigneeId))} · ${deadline(task)}</p></div></div>
     ${action(task)}</li>`).join('')}</ul>`
+}
+
+function listIcon(name) {
+  return `<span class="list-icon" data-icon="${name}">${icon(name, 19)}</span>`
 }
 
 function relativeDate(value) {
@@ -339,20 +445,35 @@ function findTask(ref) {
 function recent() {
   const rows = recentTasksFor(state, actor().id).map(item =>
     ({ ...findTask((item.workspaceId ?? '') + ':' + item.taskId), at: item.at })).filter(item => item.task)
-  return `<section class="recent"><h2>Недавнее</h2><p>За последнюю неделю</p>
+  return `<section class="recent"><h2>Недавние задачи</h2><p>За последнюю неделю</p>
     ${rows.length ? `<ul class="task-list glass">${rows.map(({ task, project, at }) =>
-      `<li class="card-surface"><div class="list-copy"><span class="recent-icon">${icon('task', 19)}</span><div>
-        <a class="row-title card-link" href="${taskLink(project, task)}">${escape(task.name)}</a>
-        <p>${escape(project?.name ?? (task.inBacklog ? 'Быстрый бэклог' : 'Быстрая доска'))}</p></div></div>
+      `<li class="card-surface${deadlineClass(task)}"><div class="list-copy">${listIcon('task')}<div>
+        <a class="row-title card-link" href="${project ? pathTo('project', project.id)
+          : tabPath(null, task.inBacklog ? 'backlog' : 'board')}">${escape(task.name)}</a>
+        <p>${escape(project?.name ?? (task.inBacklog ? 'Быстрый бэклог' : 'Быстрая доска'))}
+          ${taskDeadlineState(task) ? ' · ' + deadline(task) : ''}</p></div></div>
         <span class="recent-meta"><time>${relativeDate(at)}</time>${icon('chevron', 16)}</span></li>`).join('')}</ul>`
       : empty('Здесь будут задачи, которые ты открывал или менял.')}</section>`
 }
 
 function history(project) {
   const events = state.history.filter(event => event.workspaceId === (project?.id ?? null))
-  return events.length ? `<ul class="task-list glass">${events.map(event => `<li><div class="list-copy">${icon('task')}
+  return events.length ? `<ul class="task-list history-list glass">${events.map(event => `<li><div class="list-copy">${listIcon(historyEventIcon(event))}
     <div><strong>${escape(event.description)}</strong><p>${escape(personName(event.actorId))}</p></div></div>
-    <time>${relativeDate(event.at)}</time></li>`).join('')}</ul>` : empty('Здесь появятся изменения задач и спринтов.')
+    ${historyTime(event.at)}</li>`).join('')}</ul>` : empty('Здесь появятся изменения задач и спринтов.')
+}
+
+function historyTime(value) {
+  const date = new Date(value)
+  if (!value || !Number.isFinite(date.getTime())) return '<span class="muted">Время неизвестно</span>'
+  const today = new Date()
+  const yesterday = new Date(today)
+  yesterday.setDate(yesterday.getDate() - 1)
+  const day = dayKey(date)
+  const label = day === dayKey(today) ? 'Сегодня'
+    : day === dayKey(yesterday) ? 'Вчера' : fullDateFormatter.format(date)
+  return `<time datetime="${date.toISOString()}"><span>${label}</span>
+    <span>${timeFormatter.format(date)}</span></time>`
 }
 
 function renderCalendar() {
@@ -372,7 +493,7 @@ function renderCalendar() {
     const key = dayKey(date)
     return `<div class="calendar-day${key === dayKey() ? ' today' : ''}"><time datetime="${key}">${date.getDate()}</time>
       ${entries.filter(({ task }) => task.due === key).map(({ task, project }) =>
-        button(escape(task.name), 'task-detail', 'calendar-task', taskKey(project, task))).join('')}</div>`
+        button(escape(task.name), 'task-detail', 'calendar-task' + deadlineClass(task), taskKey(project, task))).join('')}</div>`
   })
   return `${heading('Календарь', '#home')}
     <section class="calendar glass"><div class="calendar-toolbar"><h2>${monthFormatter.format(first)}</h2>
@@ -389,6 +510,64 @@ const hidden = (name, value) => `<input type="hidden" name="${name}" value="${es
 const nameField = value => field('Название', `<input name="name" value="${escape(value)}" maxlength="100" required autofocus>`)
 const descriptionField = value => field('Описание · необязательно', `<textarea name="description" rows="3" maxlength="1000">${escape(value)}</textarea>`)
 const personOptions = (people, active) => people.map(person => option(person.id, person.name, active)).join('')
+const assigneePicker = (people, current) => `<select name="assigneeId">
+  ${option('', 'Без исполнителя', current ?? '')}${personOptions(people, current)}</select>`
+const pdfField = (label, required = false) => field(label,
+  `<input type="file" name="pdf" accept=".pdf,application/pdf"${required ? ' required' : ''}>`)
+
+function openPdfDatabase() {
+  pdfDatabase ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open('dsc-flow-attachments', 1)
+    request.onupgradeneeded = () => request.result.createObjectStore('pdfs')
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(new Error('Не удалось открыть хранилище PDF в браузере.'))
+  }).catch(error => {
+    pdfDatabase = null
+    throw error
+  })
+  return pdfDatabase
+}
+
+async function usePdfStore(mode, operation) {
+  const database = await openPdfDatabase()
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction('pdfs', mode)
+    const request = operation(transaction.objectStore('pdfs'))
+    transaction.oncomplete = () => resolve(request.result)
+    transaction.onabort = () => reject(new Error('Не удалось сохранить или прочитать PDF в браузере.'))
+  })
+}
+
+async function savePdf(file) {
+  if (!file || !file.name) return undefined
+  if (file.size > maxPdfSize || await file.slice(0, 5).text() !== '%PDF-') {
+    throw new Error('Выберите PDF-файл размером до 15 МБ.')
+  }
+  const attachment = { id: crypto.randomUUID(), name: file.name, size: file.size }
+  await usePdfStore('readwrite', store => store.add(file.slice(0, file.size, 'application/pdf'), attachment.id))
+  return attachment
+}
+
+function discardPdf(attachment) {
+  if (attachment) usePdfStore('readwrite', store => store.delete(attachment.id)).catch(() => {})
+}
+
+async function downloadPdf(ref) {
+  const attachment = findTask(ref).task?.attachment
+  if (!attachment) return
+  try {
+    const pdf = await usePdfStore('readonly', store => store.get(attachment.id))
+    if (!pdf) throw new Error('Этот PDF недоступен в текущем браузере.')
+    const url = URL.createObjectURL(pdf)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = attachment.name
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 30_000)
+  } catch (error) {
+    notify(error.message)
+  }
+}
 
 function renderAdmin() {
   const profile = actor()
@@ -425,6 +604,13 @@ function render() {
     calendar: renderCalendar,
     admin: renderAdmin,
   })[route.page]()
+  graphObserver?.disconnect()
+  const layout = content.querySelector('.graph-layout')
+  if (layout) {
+    drawGraphEdges(layout)
+    graphObserver ??= new ResizeObserver(entries => drawGraphEdges(entries[0].target))
+    graphObserver.observe(layout)
+  }
 }
 
 function showDialog(title, body) {
@@ -483,12 +669,13 @@ function sprintForm(project) {
 }
 
 function taskForm(project) {
-  const people = state.users.filter(person => !person.archived && (project ? project.memberIds.includes(person.id)
-    : person.id === actor().id || canManageClubTask(actor(), person)))
-  const sprint = project && projectTab === 'board' && currentSprint(project)
+  const people = taskAssignees(state, actor(), project)
+  if (!people) return
+  const sprint = project && projectTab === 'board' && selectedSprint(project)
   showForm('Новая задача', project ? 'createTask' : 'createClubTask', nameField() + descriptionField() +
-    `<div class="form-row">${field('Исполнитель', `<select name="assigneeId" required>${personOptions(people, actor().id)}</select>`)}
+    `<div class="form-row">${field('Исполнитель · необязательно', assigneePicker(people))}
     ${field('Дедлайн · необязательно', '<input type="date" name="due">')}</div>` +
+    pdfField('ТЗ в PDF · необязательно, до 15 МБ') +
     (project ? hidden('sprintId', sprint?.id ?? '') : hidden('inBacklog', homeTab === 'backlog')) +
     (project?.tasks.length ? `<details class="task-dependencies"><summary>Зависимости</summary>
       ${project.tasks.map(task => `<label><input type="checkbox" name="dependencies" value="${escape(task.id)}">
@@ -503,14 +690,30 @@ function showTask(ref, track = true) {
     localStorage.setItem(storageKey, JSON.stringify(state))
   }
   const pending = project ? blockers(project, task) : []
-  const currentStatus = flowStatuses.find(status => status.id === task.status)
+  const people = taskAssignees(state, actor(), project, task)
+  const taskFields = hidden('taskId', task.id) + hidden('workspaceId', project?.id ?? '')
+  openTaskRef = ref
   const choices = flowStatuses.filter(status => status.id !== task.status && !taskMoveError(actor(), task, project, status.id))
   showDialog(task.name, `${task.description ? `<p>${escape(task.description)}</p>` : ''}
     <dl class="task-details"><dt>Исполнитель</dt><dd>${escape(personName(task.assigneeId))}</dd>
-      <dt>Статус</dt><dd>${currentStatus?.name ?? '—'}</dd><dt>Дедлайн</dt><dd>${formatDate(task.due)}</dd></dl>
+      <dt>Статус</dt><dd>${statusName(task)}</dd><dt>Дедлайн</dt><dd>${deadline(task)}</dd></dl>
     ${pending.length ? `<p class="muted">Ожидает задач: ${pending.map(item => escape(item.name)).join(', ')}.</p>` : ''}
-    ${choices.length ? `<form class="stack" data-type="moveTask">${hidden('taskId', task.id)}
-      ${hidden('workspaceId', project?.id ?? '')}${field('Переместить в', `<select name="status">${choices.map(status =>
+    ${people ? `<form class="task-assignee" data-type="assignTask">${taskFields}
+      ${field(task.assigneeId ? 'Сменить исполнителя' : 'Назначить исполнителя', assigneePicker(people, task.assigneeId))}
+      <button class="button">Сохранить</button>
+    </form>` : ''}
+    ${task.attachment || canAttachTaskPdf(actor(), task, project) ? `<section class="task-attachment">
+      <h3>ТЗ в PDF</h3>
+      ${task.attachment ? button(icon('file', 18) + escape(task.attachment.name), 'download-pdf', 'text-button', ref,
+        'Скачать ' + task.attachment.name) : ''}
+      ${canAttachTaskPdf(actor(), task, project) ? `<form class="stack" data-type="attachTaskPdf">
+        ${taskFields}
+        ${pdfField(task.attachment ? 'Заменить PDF · до 15 МБ' : 'Прикрепить PDF · до 15 МБ', true)}
+        <button class="button">${task.attachment ? 'Заменить PDF' : 'Прикрепить PDF'}</button>
+      </form>` : ''}
+    </section>` : ''}
+    ${choices.length ? `<form class="stack" data-type="moveTask">${taskFields}
+      ${field('Переместить в', `<select name="status">${choices.map(status =>
         option(status.id, status.name)).join('')}</select>`)}<button class="button primary">Переместить</button></form>` : ''}`)
 }
 
@@ -526,7 +729,7 @@ function renderLocation() {
   if (!task) return render()
   if (project) {
     projectTab = task.sprintId ? 'board' : 'backlog'
-    viewedSprintId = project.sprints.find(sprint => sprint.id === task.sprintId && sprint.status === 'done')?.id ?? null
+    viewedSprintId = task.sprintId ?? null
   } else {
     homeTab = task.inBacklog ? 'backlog' : 'board'
     expandedClubArchive = Boolean(task.archivedAt)
@@ -571,7 +774,7 @@ document.addEventListener('click', event => {
   const control = event.target.closest('button[data-action]')
   if (!control) {
     if (!event.target.closest('.account')) header.querySelector('.account')?.removeAttribute('open')
-    if (event.target.closest('.brand') && getRoute().page === 'home') {
+    if (event.target.closest('.brand-name') && getRoute().page === 'home') {
       homeTab = 'home'
       render()
       window.scrollTo(0, 0)
@@ -597,16 +800,19 @@ document.addEventListener('click', event => {
     case 'sort':
       sort = { key: value, direction: sort.key === value ? -sort.direction : value === 'name' ? 1 : -1 }
       break
-    case 'project-form': return projectForm(project, route.category)
+    case 'project-form':
+      if (!project || (projectTab === 'board' && canEditProject(actor(), project))) projectForm(project, route.category)
+      return
     case 'team-form': return teamForm(project)
     case 'sprint-form': return sprintForm(project)
     case 'task-form': return taskForm(project)
     case 'task-detail': return showTask(value)
+    case 'download-pdf': return downloadPdf(value)
     case 'close-dialog': return dialog.close()
     case 'change-month':
       calendar = new Date(calendar.getFullYear(), calendar.getMonth() + Number(value), 1)
       break
-    case 'archive-view':
+    case 'sprint-view':
       viewedSprintId = value || null
       break
     case 'archive-project':
@@ -663,21 +869,57 @@ document.addEventListener('toggle', event => {
   if (event.target.dataset.disclosure === 'club-archive') expandedClubArchive = event.target.open
 }, true)
 
-document.addEventListener('submit', event => {
-  const { type } = event.target.dataset
+document.addEventListener('submit', async event => {
+  const form = event.target
+  const { type, saving } = form.dataset
   if (!type) return
   event.preventDefault()
+  if (saving) return
   const { project } = getRoute()
-  const data = new FormData(event.target)
-  const result = commit({ workspaceId: project?.id, ...Object.fromEntries(data), type,
+  const data = new FormData(form)
+  const actorAtSubmit = actor().id
+  const pdf = data.get('pdf')
+  data.delete('pdf')
+  const fields = Object.fromEntries(data)
+  const oldPdf = type === 'attachTaskPdf' ? findTask((fields.workspaceId ?? '') + ':' + fields.taskId).task?.attachment : null
+  let attachment
+  if (pdf?.name) {
+    const submitter = event.submitter
+    form.dataset.saving = 'true'
+    if (submitter) submitter.disabled = true
+    try {
+      attachment = await savePdf(pdf)
+    } catch (error) {
+      const target = form.isConnected && dialog.open && dialog.querySelector('#form-error')
+      if (target) target.textContent = error.message
+      return
+    } finally {
+      delete form.dataset.saving
+      if (submitter) submitter.disabled = false
+    }
+    if (!form.isConnected || !dialog.open || actor().id !== actorAtSubmit) {
+      discardPdf(attachment)
+      return
+    }
+  }
+  const result = commit({ workspaceId: project?.id, ...fields, type, attachment,
     dependencies: data.getAll('dependencies') })
-  if (!result) return
+  if (!result) {
+    discardPdf(attachment)
+    return
+  }
+  discardPdf(oldPdf)
+  if (type === 'attachTaskPdf' || type === 'assignTask') {
+    render()
+    return showTask(openTaskRef, false)
+  }
   if (type === 'addMember') {
     render()
     return teamForm(getRoute().project)
   }
   if (dialog.open) dialog.close()
   if (type === 'createWorkspace') location.hash = pathTo('project', result.id)
+  if (type === 'createSprint') viewedSprintId = result.id
   render()
 })
 
@@ -746,6 +988,7 @@ window.addEventListener('hashchange', () => {
 
 dialog.addEventListener('close', () => {
   if (dialog.open) return
+  openTaskRef = null
   const { taskId, project } = getRoute()
   if (taskId) window.history.replaceState(null, '', tabPath(project, project ? projectTab : homeTab))
 })

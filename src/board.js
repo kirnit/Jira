@@ -100,7 +100,7 @@ function reconcileProjectTeam(project, eligibleIds, leadId) {
   project.memberIds = memberIds
 
   for (const task of project.tasks ?? []) {
-    if (!memberIds.includes(task.assigneeId)) task.assigneeId = project.leadId
+    if (task.assigneeId && !memberIds.includes(task.assigneeId)) task.assigneeId = project.leadId
   }
   for (const sprint of project.sprints ?? []) {
     sprint.responsibilities = Object.fromEntries(
@@ -326,7 +326,7 @@ export function applyAction(state, actorId, action) {
       break
     }
     case 'createTask': {
-      requireRule(workspace.memberIds.includes(action.assigneeId), 'Выберите исполнителя из команды.')
+      requireRule(!action.assigneeId || workspace.memberIds.includes(action.assigneeId), 'Выберите исполнителя из команды.')
       const sprint = workspace.sprints.find(item => item.id === action.sprintId)
       requireRule(!action.sprintId || sprint, 'Спринт не найден.')
       requireRule(!sprint || !['review', 'done'].includes(sprint.status), 'Добавить задачи можно в запланированный или текущий спринт.')
@@ -339,7 +339,7 @@ export function applyAction(state, actorId, action) {
         name: requiredText(name, 'Укажите название задачи.'),
         description: action.description.trim(),
         track: action.track?.trim() ?? '',
-        assigneeId: action.assigneeId,
+        assigneeId: action.assigneeId || null,
         sprintId: action.sprintId || null,
         due: action.due || null,
         dependencies,
