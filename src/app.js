@@ -243,21 +243,33 @@ function renderBoard(entries, global = false) {
   return `<div class="board${global ? ' global-board' : ''}">${taskStatuses.map(status => {
     const tasks = entries.filter(({ task }) => task.status === status.id)
     return `<section class="column ${status.tone}">
-      <h2><span>${status.id === 'review' ? 'На проверке' : status.name}</span><span class="count">${tasks.length}</span></h2>
+      <h2>${statusLabel(status)}<span class="count">${tasks.length}</span></h2>
       <div class="cards">${tasks.length ? tasks.map(({ project, task }) => renderTask(project, task, global)).join('') : '<p class="empty">Нет задач</p>'}</div>
     </section>`
   }).join('')}</div>`
 }
 
+function statusLabel(status) {
+  return `<span class="status-label ${status.tone}"><span class="status-dot" aria-hidden="true"></span>${status.name}</span>`
+}
+
+function blockerLabel(pending) {
+  return pending.length ? `<span class="badge orange task-waiting" title="${escape(pending.map(task => task.name).join(', '))}">Заблокирована</span>` : ''
+}
+
+function dueDate(task) {
+  return task.due ? `<time datetime="${escape(task.due)}" title="Срок ${escape(task.due)}">${formatDate(task.due)}</time>` : ''
+}
+
 function renderTask(workspace, task, global = false) {
   const pending = blockers(workspace, task)
-  return `<article class="card task-card">
+  return `<article class="task-card${pending.length ? ' blocked-card' : ''}">
     <h3>${button(escape(task.name), 'taskDetail', 'card-title', taskValue(workspace, task))}</h3>
     ${global ? `<small class="project-reference">${escape(workspace.name)}</small>` : ''}
-    ${pending.length ? '<span class="badge orange task-waiting">Заблокирована</span>' : ''}
+    ${blockerLabel(pending)}
     <div class="card-footer">
       <span class="person">${avatar(task.assigneeId)}${escape(firstName(task.assigneeId))}</span>
-      ${task.due ? `<time datetime="${task.due}" title="Дедлайн ${task.due}">${formatDate(task.due)}</time>` : ''}
+      ${dueDate(task)}
     </div>
     ${task.status === 'done' && workspace.leadId === actorId
       ? button('В архив', 'archiveTask', 'text-button archive-action', taskValue(workspace, task)) : ''}
@@ -266,13 +278,21 @@ function renderTask(workspace, task, global = false) {
 
 function renderBacklog(entries, global = false) {
   const backlog = entries.filter(({ task }) => !task.sprintId && !task.archivedAt && task.status !== 'done')
-  if (!backlog.length) return '<p class="empty-state">В бэклоге пока нет задач.</p>'
-  return `<ul class="records">${backlog.map(({ project, task }) => `<li class="record">
-    <div>${button(escape(task.name), 'taskDetail', 'card-title', taskValue(project, task))}
-      <small>${global ? escape(project.name) + ' · ' : ''}${escape(user(task.assigneeId).name)}</small></div>
-    <span class="badge gray">${taskStatuses.find(item => item.id === task.status).name}</span>
-    ${canManage(project) && task.status === 'todo' ? button('В спринт', 'assignBacklog', 'button secondary', taskValue(project, task)) : ''}
-  </li>`).join('')}</ul>`
+  if (!backlog.length) return '<p class="empty-state">Нет задач без спринта.</p>'
+  return `<div class="backlog">
+    <div class="backlog-line backlog-heading" aria-hidden="true"><span>Задача</span><span>Исполнитель</span><span>Статус</span><span>Срок</span></div>
+    <ul class="records">${backlog.map(({ project, task }) => `<li class="record backlog-line">
+      <div class="backlog-title">
+        ${button(escape(task.name), 'taskDetail', 'card-title', taskValue(project, task))}
+        ${global ? `<small>${escape(project.name)}</small>` : ''}
+        ${blockerLabel(blockers(project, task))}
+      </div>
+      <span class="backlog-person person">${avatar(task.assigneeId)}${escape(user(task.assigneeId).name)}</span>
+      ${statusLabel(taskStatuses.find(item => item.id === task.status))}
+      <span class="backlog-due">${dueDate(task) || '<span aria-label="Без срока">—</span>'}</span>
+      <span class="backlog-action">${canManage(project) && task.status === 'todo' ? button('В спринт', 'assignBacklog', 'button secondary', taskValue(project, task)) : ''}</span>
+    </li>`).join('')}</ul>
+  </div>`
 }
 
 function historyEntries(projects) {
@@ -283,7 +303,7 @@ function historyEntries(projects) {
 function renderHistoryRows(entries, global) {
   return `<ul class="records">${entries.map(({ project, event }) => {
     const task = project.tasks.find(item => item.id === event.taskId)
-    return `<li class="record history-record"><span class="history-mark" aria-hidden="true">✓</span><div>
+    return `<li class="record history-record"><div>
       ${task ? button(escape(task.name), 'taskDetail', 'card-title', taskValue(project, task)) : `<strong>${escape(event.subject || event.label)}</strong>`}
       <small>${escape([global ? project.name : '', event.label, user(event.actorId)?.name].filter(Boolean).join(' · '))}</small></div>
       <time datetime="${escape(event.at)}">${shortDate.format(new Date(event.at))}</time>
@@ -417,7 +437,7 @@ function taskDetail(workspace, id) {
   const canReview = sprint && task.status === 'review' && canManage(workspace)
   const submitLabel = sprint ? 'Отправить на проверку' : 'Сдать задачу'
   openDialog(task.name, `
-    <div class="detail-labels"><span>${taskKey(workspace, task)}</span><span class="badge ${status.tone}"><span class="dot"></span>${status.name}</span></div>
+    <div class="detail-labels"><span>${taskKey(workspace, task)}</span>${statusLabel(status)}</div>
     ${task.description ? `<p class="description">${escape(task.description)}</p>` : ''}
     <dl class="details"><dt>Исполнитель</dt><dd class="person">${avatar(task.assigneeId)}${escape(user(task.assigneeId).name)}</dd>
       ${task.track ? `<dt>Направление</dt><dd>${escape(task.track)}</dd>` : ''}

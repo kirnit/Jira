@@ -130,7 +130,6 @@ summary::-webkit-details-marker { display: none; }
 .record > div { flex: 1; min-width: 0; }
 .record small { display: block; color: var(--muted); font-size: .73rem; margin-top: 3px; overflow-wrap: anywhere; }
 .record time { flex: 0 0 auto; color: var(--muted); }
-.history-mark { color: var(--accent); width: 19px; height: 19px; display: grid; place-items: center; border: 1px solid currentColor; border-radius: 4px; font-size: .7rem; }
 .archive-section + .archive-section { margin-top: 26px; }
 .archive-section h2 { margin-bottom: 9px; font-size: 1.12rem; }
 
@@ -160,6 +159,23 @@ summary::-webkit-details-marker { display: none; }
 .sprint-actions button:hover:not(:disabled) { background: var(--cream); }
 .sprint-actions small { font-size: .68rem; color: var(--muted); padding: 0 6px 4px; }
 
+.status-label { --status-color: #77736d; display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
+.status-label.purple { --status-color: #7956a6; }
+.status-label.orange { --status-color: #a76b1a; }
+.status-label.green { --status-color: #438456; }
+.status-dot { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--status-color); align-self: center; }
+.task-card:hover, .task-card:focus-within { border-color: #bca58f; }
+.blocked-card { border-inline-start: 2px solid #b66a31; }
+.task-card .card-title { width: 100%; }
+.backlog-line { display: grid; align-items: center; grid-template-columns: minmax(0, 2fr) minmax(95px, 1fr) minmax(100px, .75fr) minmax(50px, .42fr) 85px; gap: 8px 12px; padding-inline: 9px; }
+.backlog-heading { border-block: 1px solid var(--line); padding-block: 8px; background: var(--cream); color: var(--muted); font-size: .76rem; font-weight: 650; }
+.backlog-line > * { min-width: 0; }
+.backlog-person { overflow-wrap: anywhere; }
+.backlog-due { color: var(--muted); }
+.backlog-action { justify-self: end; }
+.backlog-title .task-waiting { display: table; margin-top: 3px; }
+.backlog-line.record:hover, .history-record:hover { background: var(--cream); }
+
 dialog { width: min(500px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); padding: 19px; border: 1px solid #927761; border-radius: 10px; color: var(--ink); background: var(--warm-white); box-shadow: 0 16px 70px #31221738; }
 dialog::backdrop { background: #271b1390; }
 .dialog-heading, .dialog-actions { display: flex; align-items: start; justify-content: space-between; gap: 8px; margin-bottom: 11px; }
@@ -184,6 +200,8 @@ dialog h3 { font-size: .85rem; margin: 11px 0 5px; }
 .form-error:empty { display: none; }
 .team-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 7px; font-size: .83rem; }
 .team-list small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.team-list li { padding: 4px 0; border-bottom: 1px solid var(--line); }
+.team-list li > .badge { margin-inline-start: auto; }
 .project-team-add { margin-bottom: 12px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--cream); }
 .project-team-add h3 { margin-top: 0; }
 .inline-form { display: flex; align-items: end; gap: 6px; margin-bottom: 10px; }
@@ -214,4 +232,20 @@ dialog h3 { font-size: .85rem; margin: 11px 0 5px; }
   .project-row { grid-template-columns: minmax(0, 1fr) auto; gap: 7px; }
   .project-row > span:nth-child(2) { grid-row: 2; }
   .tile { width: min(145px, calc(50% - 8px)); }
+  .backlog-heading { display: none; }
+  .backlog-line { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 8px; padding-block: 9px; }
+  .backlog-title { grid-column: 1 / -1; }
+  .backlog-line .status-label { justify-self: end; }
+  .backlog-action:empty { display: none; }
+}
+
+.button, .back-button, .tile, .task-card, .project-row, .masthead nav a, .main-menu > summary, .main-menu-content > a, .sprint-actions button {
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.main-menu > summary:hover, .main-menu[open] > summary { background: #44352a; }
+.secondary:active:not(:disabled), .tile:active { background: #f5dfc8; }
+.primary:active:not(:disabled) { background: #d86826; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; }
 }
