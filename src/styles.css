@@ -97,7 +97,7 @@ summary::-webkit-details-marker { display: none; }
 .task-card { display: grid; gap: 6px; min-width: 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--warm-white); }
 .task-card h3 { line-height: 1.2; }
 .card-title { border: 0; padding: 0; background: transparent; color: var(--ink); text-align: left; font-weight: 750; line-height: 1.22; font-size: .89rem; overflow-wrap: anywhere; }
-.project-reference, .card-footer { color: var(--muted); font-size: .71rem; }
+.card-footer { color: var(--muted); font-size: .71rem; }
 .card-footer { display: flex; gap: 4px 7px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
 .person { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .avatar { flex: 0 0 23px; width: 23px; height: 23px; display: inline-grid; place-items: center; border-radius: 50%; color: #684023; background: #f8dfc7; font-size: .59rem; font-weight: 800; }
@@ -118,8 +118,9 @@ summary::-webkit-details-marker { display: none; }
 .tile:hover { background: #ffe3c5; border-color: var(--accent); }
 .tile strong { font-size: clamp(1rem, 1.8vw, 1.32rem); line-height: 1.06; letter-spacing: -.025em; }
 .categories { max-width: 770px; margin: 28px auto; }
-.home-shortcuts { margin: 27px auto 23px; }
-.home-shortcuts .tile { min-height: 105px; }
+.home-layout { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); align-items: start; gap: clamp(16px, 4vw, 48px); max-width: 1080px; margin: clamp(12px, 3vw, 40px) auto 0; }
+.home-shortcuts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.home-shortcuts .tile { width: 100%; min-height: 118px; }
 .tile-icon { display: block; position: relative; width: 39px; height: 32px; color: var(--accent); }
 .icon-folder { height: 26px; border: 2.5px solid currentColor; border-radius: 5px; margin-top: 6px; }
 .icon-folder::before { content: ''; position: absolute; top: -8px; left: -2.5px; height: 8px; width: 17px; border: 2.5px solid currentColor; border-bottom: 0; border-radius: 5px 6px 0 0; background: var(--cream); }
@@ -132,7 +133,7 @@ summary::-webkit-details-marker { display: none; }
 .icon-pen::before { content: '✎'; font-size: 44px; line-height: .75; }
 .icon-code::before { content: '⟨/⟩'; display: block; font-size: 29px; font-weight: 700; line-height: 1; }
 
-.recent { max-width: 700px; margin: 0 auto; }
+.recent { min-width: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 9px; background: var(--warm-white); }
 .recent > h2 { font-size: 1.5rem; letter-spacing: -.042em; }
 .recent > p { font-size: .84rem; color: var(--muted); margin: 4px 0 8px; }
 .records { display: grid; gap: 0; list-style: none; padding: 0; margin: 0; }
@@ -193,12 +194,6 @@ summary::-webkit-details-marker { display: none; }
 .backlog-due { color: var(--muted); }
 .backlog-action { justify-self: end; }
 .backlog-title .task-waiting { display: table; margin-top: 3px; }
-.backlog-project { display: none; overflow-wrap: anywhere; }
-@media (min-width: 1000px) {
-  .global-backlog .backlog-line { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1.05fr) minmax(105px, 1fr) minmax(100px, .75fr) minmax(50px, .42fr) 85px; }
-  .global-backlog .backlog-project { display: block; }
-  .global-backlog .backlog-project-caption { display: none; }
-}
 .backlog-line.record:hover, .history-record:hover { background: var(--cream); }
 
 dialog { width: min(500px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); padding: 19px; border: 1px solid #927761; border-radius: 10px; color: var(--ink); background: var(--warm-white); box-shadow: 0 16px 70px #31221738; }
@@ -239,6 +234,13 @@ dialog h3 { font-size: .85rem; margin: 11px 0 5px; }
   .project-layout { grid-template-columns: minmax(0, 1fr) 175px; gap: 10px; }
   .project-layout .board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .project-layout .column { min-height: 145px; }
+}
+@media (max-width: 760px) {
+  .home-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 360px) {
+  .home-shortcuts { grid-template-columns: minmax(0, 1fr); }
+  .home-shortcuts .tile { min-height: 66px; grid-auto-flow: column; justify-content: start; text-align: left; }
 }
 @media (max-width: 620px) {
   .masthead-inner { padding-top: 13px; }
