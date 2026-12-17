@@ -1,6 +1,7 @@
 import { generalCategory, hackathonsCategory, labDepartment } from './board.js'
 
 export const retiredDemoUserId = 'kirill'
+export const showcaseProjectIds = ['pr-workshop', 'pr-digest', 'pr-recruitment']
 
 const users = [
   { id: 'alina', name: 'Алина Морозова', department: 'D&M', inLab: true, tone: 'lavender' },
@@ -37,6 +38,44 @@ function task(number, name, description, assigneeId, status, dueOffset, sprintId
 
 function workspace(number, id, department, name, description, leadId, options) {
   return { number, id, kind: 'project', department, name, description, leadId, memberIds: [leadId], sprints: [], tasks: [], ...options }
+}
+
+function dateTime(offset) {
+  return dateFromToday(offset) + 'T09:00:00Z'
+}
+
+function prProjects() {
+  const makeSprint = (number, start, end, status) => ({
+    id: 'workshop-sprint-' + number, name: 'Спринт ' + number,
+    start: dateFromToday(start), end: dateFromToday(end), status, responsibilities: {},
+  })
+  const workshop = workspace(9, 'pr-workshop', 'PR', 'Воркшоп по DS', 'Анонс и материалы для воркшопа', 'katya', {
+    status: 'active', createdAt: dateTime(-2), memberIds: ['katya', 'ivan', 'timur', 'artem'],
+    sprints: [makeSprint(1, -24, -18, 'done'), makeSprint(2, -17, -11, 'done'), makeSprint(3, -10, -4, 'done'), makeSprint(4, -3, 3, 'active')],
+    tasks: [
+      task(1, 'Проверить форму', '', 'ivan', 'todo', 1, 'workshop-sprint-4'),
+      task(2, 'Собрать дашборд', '', 'katya', 'doing', 1, 'workshop-sprint-4'),
+      task(3, 'Согласовать анонс', '', 'timur', 'review', 2, 'workshop-sprint-4'),
+      task(4, 'Собрать данные', '', 'artem', 'done', -1, 'workshop-sprint-4'),
+      task(5, 'Подготовить раздаточные материалы', '', 'ivan', 'todo', null, null),
+    ],
+    history: [
+      { id: 'workshop-progress', at: dateTime(0), actorId: 'katya', label: 'В работе', taskId: 'task-2' },
+      { id: 'workshop-form', at: dateTime(-1), actorId: 'katya', label: 'Создана задача', taskId: 'task-1' },
+    ],
+  })
+  return [
+    workshop,
+    workspace(10, 'pr-digest', 'PR', 'Клубный дайджест', 'Итоги месяца для участников клуба', 'ivan', {
+      status: 'active', createdAt: dateTime(-7), memberIds: ['ivan', 'timur'],
+      tasks: [task(1, 'Обновить ссылки', '', 'ivan', 'todo', 1, null), task(2, 'Сверить список участников', '', 'timur', 'doing', 2, null)],
+    }),
+    workspace(11, 'pr-recruitment', 'PR', 'Набор в клуб', 'Посты и форма для новых участников', 'timur', {
+      status: 'done', createdAt: dateTime(-14), memberIds: ['timur', 'ivan'],
+      tasks: [{ ...task(1, 'Подготовить анонс', '', 'ivan', 'done', -2, null), archivedAt: dateTime(-1) }],
+      history: [{ id: 'recruitment-post', at: dateTime(-2), actorId: 'ivan', label: 'Выполнено', taskId: 'task-1' }],
+    }),
+  ]
 }
 
 export function demoState() {
@@ -83,6 +122,7 @@ export function demoState() {
       workspace(8, 'club-showcase', generalCategory, 'День клуба', 'Готовим общую презентацию проектов и встречу участников.', 'lera', {
         status: 'active', memberIds: ['lera', 'ivan', 'daria', 'max'],
       }),
+      ...prProjects(),
     ],
   }
 }

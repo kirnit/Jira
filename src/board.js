@@ -13,45 +13,27 @@ export function canJoinProject(person, category) {
   return !person.archived && (category === generalCategory || category === hackathonsCategory || belongsToDepartment(person, category))
 }
 
-export const sprintStatuses = {
-  planned: { name: 'Запланирован', tone: 'red' },
-  active: { name: 'Текущий', tone: 'yellow' },
-  review: { name: 'Ожидает проверки', tone: 'orange' },
-  done: { name: 'Завершён', tone: 'green' },
-}
-const sprintOrder = { done: 0, active: 1, review: 1, planned: 2 }
-const sprintTransitions = {
-  planned: ['active'],
-  active: ['planned', 'review'],
-  review: ['active', 'done'],
-  done: ['active'],
-}
-
-function tasksInSprint(workspace, sprintId) {
-  return (workspace.tasks ?? []).filter(task => task.sprintId === sprintId)
-}
+const sprintOrder = { done: 0, active: 1, planned: 2 }
 
 export function sprintStatusConflict(workspace, sprint, status, isLead) {
+  if (!isLead) return 'Управлять спринтами может только тимлид.'
+  if (status !== 'active' && status !== 'done') return 'Выберите допустимое действие со спринтом.'
   if (status === sprint.status) return ''
-
-  const { sprints } = workspace
-  if (!isLead && (sprint.status === 'review' || sprint.status === 'done' || status === 'done')) {
-    return 'Принять, вернуть с проверки или открыть завершённый спринт может только тимлид.'
+  if (status === 'done') {
+    if (sprint.status !== 'active') return 'Сначала сделайте спринт текущим.'
+    if (workspace.tasks.some(task => task.sprintId === sprint.id && task.status !== 'done')) {
+      return 'Сначала завершите все задачи спринта.'
+    }
+    return ''
   }
-  if (status === 'active' && sprints.some(item => item !== sprint && ['active', 'review'].includes(item.status))) {
-    return 'В проекте уже есть текущий спринт или спринт на проверке.'
+  if (workspace.sprints.some(item => item !== sprint && item.status === 'active')) {
+    return 'Сначала завершите текущий спринт.'
   }
-  if (status !== 'planned' && sprints.some(item => item.start < sprint.start && item.status !== 'done')) {
+  if (workspace.sprints.some(item => item.start < sprint.start && item.status !== 'done')) {
     return 'Сначала завершите предыдущие спринты.'
   }
-  if (status !== 'done' && sprints.some(item => item.start > sprint.start && item.status !== 'planned')) {
-    return 'Сначала верните последующие спринты в статус «Запланирован».'
-  }
-  if (!sprintTransitions[sprint.status].includes(status)) {
-    return status === 'done' ? 'Сначала отправьте спринт на проверку.' : 'Сначала пройдите предыдущий статус.'
-  }
-  if (['review', 'done'].includes(status) && tasksInSprint(workspace, sprint.id).some(task => task.status !== 'review')) {
-    return 'Все задачи спринта должны быть в «Ожидает проверки».'
+  if (workspace.sprints.some(item => item.start > sprint.start && item.status !== 'planned')) {
+    return 'Последующий спринт уже начат или завершён.'
   }
   return ''
 }
@@ -143,11 +125,7 @@ export function prepareState(state, now = new Date()) {
       : sprints.find(sprint => !sprint.status && sprint.start <= today && sprint.end >= today)
     for (const sprint of sprints) {
       sprint.status ??= sprint === legacyActive ? 'active' : (sprint.end < today ? 'done' : 'planned')
-      const tasks = tasksInSprint(workspace, sprint.id)
-      const readyForReview = tasks.every(task => task.status === 'review')
-      if (sprint.status === 'done' && tasks.some(task => task.status === 'review')) {
-        sprint.status = readyForReview ? 'review' : 'active'
-      } else if (sprint.status === 'review' && !readyForReview) sprint.status = 'active'
+      if (sprint.status === 'review') sprint.status = 'active'
     }
     for (const sprint of sprints) {
       if (sprint.status === 'active' && sprints.some(item => item.start < sprint.start && item.status !== 'done')) {
@@ -183,7 +161,7 @@ export function blockers(workspace, task) {
     .filter(item => item && item.status !== 'done')
 }
 
-export function applyAction(state, actorId, action) {
+function applyBoardAction(state, actorId, action) {
   const actor = state.users.find(user => user.id === actorId)
   requireRule(actor && !actor.archived, 'Выберите участника клуба.')
   const { type, workspaceId, name, start, end } = action
@@ -200,6 +178,7 @@ export function applyAction(state, actorId, action) {
       description: action.description.trim(),
       leadId: actorId,
       status: 'active',
+      createdAt: new Date().toISOString(),
       memberIds: [actorId],
       sprints: [],
       tasks: [],
@@ -223,6 +202,13 @@ export function applyAction(state, actorId, action) {
     }
     Object.assign(workspace, { name: updatedName, description, department: action.department })
     return workspace
+  }
+  if (type === 'archiveTask' || type === 'restoreTask') {
+    requireRule(workspace.leadId === actorId, 'Управлять архивом может только тимлид.')
+    const task = workspace.tasks.find(item => item.id === action.taskId)
+    requireRule(task?.status === 'done', 'В архив можно отправить выполненную задачу.')
+    task.archivedAt = type === 'archiveTask' ? new Date().toISOString() : null
+    return task
   }
   requireRule(workspace.status !== 'done', 'Рабочая область уже завершена.')
 
@@ -256,12 +242,8 @@ export function applyAction(state, actorId, action) {
       return sprint
     }
 
-    requireRule(Object.hasOwn(sprintStatuses, action.status), 'Выберите статус спринта.')
     const conflict = sprintStatusConflict(workspace, sprint, action.status, workspace.leadId === actorId)
     requireRule(!conflict, conflict)
-    if (action.status === 'done' && sprint.status !== 'done') {
-      for (const task of tasksInSprint(workspace, sprint.id)) task.status = 'done'
-    }
     sprint.status = action.status
     return sprint
   }
@@ -272,17 +254,15 @@ export function applyAction(state, actorId, action) {
     case 'returnTask': {
       const task = workspace.tasks.find(item => item.id === action.taskId)
       requireRule(task?.sprintId && task.status === 'review', 'Задача спринта должна ожидать проверки.')
-      const sprint = workspace.sprints.find(item => item.id === task.sprintId)
-      requireRule(type !== 'approveTask' || sprint?.status !== 'review', 'Подтвердите задачи вместе со спринтом.')
-      if (type === 'returnTask' && sprint?.status === 'review') sprint.status = 'active'
       task.status = type === 'approveTask' ? 'done' : 'doing'
       return task
     }
-    case 'resubmitTask': {
+    case 'assignBacklogTask': {
       const task = workspace.tasks.find(item => item.id === action.taskId)
-      const sprint = task && workspace.sprints.find(item => item.id === task.sprintId)
-      requireRule(task?.status === 'done' && sprint?.status === 'active', 'Вернуть на проверку можно выполненную задачу текущего спринта.')
-      task.status = 'review'
+      const sprint = workspace.sprints.find(item => item.id === action.sprintId)
+      requireRule(task?.status === 'todo' && !task.sprintId && !task.archivedAt, 'Выберите задачу из бэклога.')
+      requireRule(sprint && sprint.status !== 'done', 'Выберите открытый спринт.')
+      task.sprintId = sprint.id
       return task
     }
     case 'addMember': {
@@ -326,7 +306,7 @@ export function applyAction(state, actorId, action) {
       requireRule(workspace.memberIds.includes(action.assigneeId), 'Выберите исполнителя из команды.')
       const sprint = workspace.sprints.find(item => item.id === action.sprintId)
       requireRule(!action.sprintId || sprint, 'Спринт не найден.')
-      requireRule(!sprint || !['review', 'done'].includes(sprint.status), 'Добавить задачи можно в запланированный или текущий спринт.')
+      requireRule(!sprint || sprint.status !== 'done', 'Добавить задачи можно в запланированный или текущий спринт.')
       requireRule(!action.due || validDate(action.due), 'Укажите корректный дедлайн.')
       const dependencies = [...new Set(action.dependencies)]
       requireRule(dependencies.every(id => workspace.tasks.some(task => task.id === id)), 'Выберите существующие задачи этой доски.')
@@ -349,4 +329,39 @@ export function applyAction(state, actorId, action) {
       throw new Error('Неизвестное действие.')
   }
   return workspace
+}
+
+
+const historyActions = {
+  createWorkspace: 'Создан проект',
+  updateWorkspace: 'Изменён проект',
+  completeWorkspace: 'Завершён проект',
+  createSprint: 'Создан спринт',
+  updateSprintDates: 'Изменены даты спринта',
+  createTask: 'Создана задача',
+  assignBacklogTask: 'Задача добавлена в спринт',
+  approveTask: 'Задача принята',
+  returnTask: 'Задача возвращена в работу',
+  archiveTask: 'Задача перемещена в архив',
+  restoreTask: 'Задача возвращена из архива',
+  addMember: 'Добавлен участник',
+  transferLead: 'Передана роль тимлида',
+  setResponsibility: 'Изменены роли спринта',
+}
+
+export function applyAction(state, actorId, action) {
+  const result = applyBoardAction(state, actorId, action)
+  const project = action.type === 'createWorkspace' ? result : state.workspaces.find(item => item.id === action.workspaceId)
+  let label = historyActions[action.type]
+  if (action.type === 'setSprintStatus') label = result.status === 'done' ? 'Завершён спринт' : 'Назначен текущий спринт'
+  if (action.type === 'advanceTask') label = taskStatuses.find(item => item.id === result.status).name
+  if (label) {
+    project.history ??= []
+    project.history.unshift({
+      id: crypto.randomUUID(), at: new Date().toISOString(), actorId, label,
+      subject: result === project ? '' : result.name ?? '',
+      taskId: project.tasks.includes(result) ? result.id : null,
+    })
+  }
+  return result
 }

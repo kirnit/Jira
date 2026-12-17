@@ -7,6 +7,7 @@ const assets = new Map([
   ['/src/board.js', ['src/board.js', 'text/javascript']],
   ['/src/demo.js', ['src/demo.js', 'text/javascript']],
   ['/src/styles.css', ['src/styles.css', 'text/css']],
+  ['/assets/club-cat.png', ['assets/club-cat.png', 'image/png']],
 ])
 
 const port = Number(process.env.PORT ?? 3000)
@@ -22,7 +23,7 @@ createServer(async (request, response) => {
   try {
     const body = await readFile(new URL(file, import.meta.url))
     response.writeHead(200, {
-      'Content-Type': type + '; charset=utf-8',
+      'Content-Type': type.startsWith('image/') ? type : type + '; charset=utf-8',
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     }).end(request.method === 'HEAD' ? undefined : body)

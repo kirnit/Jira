@@ -3,25 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#19162b">
+  <meta name="theme-color" content="#141311">
   <link rel="icon" href="data:,">
   <title>Доски · Data Science Club</title>
   <link rel="stylesheet" href="/src/styles.css">
   <script type="module" src="/src/app.js"></script>
 </head>
 <body>
-  <div class="shell">
-    <aside class="sidebar">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">DS</span><strong>Data Science<br>Club</strong></div>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <a class="brand" href="#/" aria-label="Data Science Club — главная"><span>Data Science Club</span><img src="/assets/club-cat.png?v=academic" alt="" width="108" height="108"></a>
+      <details class="main-menu">
+        <summary aria-label="Меню"><span aria-hidden="true"></span></summary>
+        <div class="main-menu-content">
+          <a href="#/">Главная</a>
+          <a href="#/projects">Проекты</a>
+          <a href="#/calendar">Календарь</a>
+          <a href="#/settings">Панель управления</a>
+          <div class="profile" id="profile"></div>
+        </div>
+      </details>
       <nav id="navigation" aria-label="Разделы"></nav>
-      <div id="sidebar-content"></div>
-      <div class="profile" id="profile"></div>
-    </aside>
-    <main>
-      <header class="topbar" id="topbar"></header>
-      <div class="content" id="content"></div>
-    </main>
-  </div>
+    </div>
+  </header>
+  <main class="content" id="content"></main>
   <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
   <div class="notice" id="notice" role="status"></div>
 </body>

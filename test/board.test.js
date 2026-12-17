@@ -115,62 +115,32 @@ test('тимлид может переименовать и перенести �
   assert.deepEqual(project.sprints.map(sprint => sprint.id), original.sprints.map(sprint => sprint.id))
 })
 
-test('участники отправляют спринт на проверку, а тимлид принимает или возвращает его', () => {
+test('спринт запускает и завершает тимлид после выполнения его задач', () => {
   const state = demoState()
   const project = state.workspaces[0]
   const setStatus = (actor, sprintId, status) => applyAction(state, actor, {
     type: 'setSprintStatus', workspaceId: project.id, sprintId, status,
   })
   assert.throws(() => setStatus('max', 'sprint-1', 'done'), /только тимлид/)
-  assert.throws(() => setStatus('lera', 'sprint-1', 'planned'), /участникам проекта/)
-  assert.throws(() => setStatus('alina', 'sprint-2', 'active'), /уже есть текущий/)
-  assert.throws(() => setStatus('alina', 'sprint-1', 'done'), /отправьте спринт на проверку/)
-  assert.throws(() => setStatus('max', 'sprint-1', 'review'), /все задачи спринта/i)
-  for (const [actorId, taskId] of [['max', 'task-4'], ['alina', 'task-6']]) {
-    const task = project.tasks.find(item => item.id === taskId)
-    if (task.status === 'todo') applyAction(state, actorId, { type: 'advanceTask', workspaceId: project.id, taskId })
-    applyAction(state, actorId, { type: 'advanceTask', workspaceId: project.id, taskId })
-  }
-  const task5 = { workspaceId: project.id, taskId: 'task-5' }
-  applyAction(state, 'alina', { ...task5, type: 'approveTask' })
-  assert.throws(() => setStatus('max', 'sprint-1', 'review'), /все задачи спринта/i)
-  applyAction(state, 'alina', { ...task5, type: 'resubmitTask' })
-  assert.equal(setStatus('max', 'sprint-1', 'review').status, 'review')
-  assert.throws(() => setStatus('max', 'sprint-1', 'done'), /только тимлид/)
-  assert.throws(() => setStatus('max', 'sprint-1', 'active'), /только тимлид/)
-  assert.throws(() => setStatus('max', 'sprint-2', 'active'), /спринт на проверке/)
-  assert.throws(() => applyAction(state, 'alina', { ...task5, type: 'approveTask' }), /вместе со спринтом/)
-  applyAction(state, 'alina', { ...task5, type: 'returnTask' })
-  assert.equal(project.sprints.find(item => item.id === 'sprint-1').status, 'active')
-  applyAction(state, 'nina', { ...task5, type: 'advanceTask' })
-  assert.equal(setStatus('alina', 'sprint-1', 'review').status, 'review')
+  assert.throws(() => setStatus('max', 'sprint-2', 'active'), /только тимлид/)
+  assert.throws(() => setStatus('alina', 'sprint-1', 'review'), /допустимое действие/)
+  assert.throws(() => setStatus('alina', 'sprint-2', 'active'), /завершите текущий/)
+  assert.throws(() => setStatus('alina', 'sprint-1', 'done'), /все задачи спринта/)
+  for (const task of project.tasks.filter(item => item.sprintId === 'sprint-1')) task.status = 'done'
   assert.equal(setStatus('alina', 'sprint-1', 'done').status, 'done')
-  assert.ok(project.tasks.filter(task => task.sprintId === 'sprint-1').every(task => task.status === 'done'))
-  const task = project.tasks.find(item => item.id === 'task-4')
-  task.status = 'doing'
-  assert.throws(() => applyAction(state, 'max', {
-    type: 'advanceTask', workspaceId: project.id, taskId: 'task-4',
-  }), /откройте завершённый спринт/)
-  task.status = 'done'
-  const upcoming = setStatus('max', 'sprint-2', 'active')
-  prepareState(state, new Date('2030-01-01T12:00:00Z'))
-  assert.equal(upcoming.status, 'active')
-  assert.equal(setStatus('alina', upcoming.id, 'planned').status, 'planned')
-  assert.equal(setStatus('alina', 'sprint-1', 'active').status, 'active')
+  assert.equal(setStatus('alina', 'sprint-2', 'active').status, 'active')
+  assert.equal(project.history[0].label, 'Назначен текущий спринт')
 })
 
-test('завершённый спринт с несданными задачами возвращается из архива в работу', () => {
+test('бывший статус проверки спринта преобразуется в текущий с сохранением задач', () => {
   const state = demoState()
   const project = state.workspaces[0]
   const sprint = project.sprints.find(item => item.id === 'sprint-1')
-  sprint.status = 'done'
-  const upcoming = project.sprints.find(item => item.id === 'sprint-2')
-  upcoming.status = 'active'
-
+  sprint.status = 'review'
+  const tasks = structuredClone(project.tasks)
   prepareState(state)
   assert.equal(sprint.status, 'active')
-  assert.equal(upcoming.status, 'planned')
-  assert.equal(project.tasks.find(item => item.id === 'task-5').status, 'review')
+  assert.deepEqual(project.tasks, tasks)
 })
 
 test('участник может обновить даты спринта без пересечений и смены порядка статусов', () => {
@@ -205,26 +175,20 @@ test('старым спринтам присваиваются статусы о
   assert.deepEqual(state.workspaces[0].sprints.map(sprint => sprint.status), ['done', 'active', 'planned'])
 })
 
-test('нельзя пропустить запланированный спринт или вернуть предыдущий после запуска следующего', () => {
+test('нельзя пропустить запланированный спринт или открыть завершённый перед текущим', () => {
   const state = demoState()
   const project = state.workspaces[0]
   const setStatus = (sprintId, status) => applyAction(state, 'alina', {
     type: 'setSprintStatus', workspaceId: project.id, sprintId, status,
   })
-
-  setStatus('sprint-1', 'planned')
+  project.sprints.find(item => item.id === 'sprint-1').status = 'planned'
   assert.throws(() => setStatus('sprint-2', 'active'), /завершите предыдущие/)
-  assert.throws(() => setStatus('sprint-2', 'done'), /завершите предыдущие/)
-  const later = project.sprints.find(sprint => sprint.id === 'sprint-2')
-  later.status = 'active'
-  prepareState(state)
-  assert.equal(later.status, 'planned')
+  assert.throws(() => setStatus('sprint-2', 'done'), /сделайте спринт текущим/)
   setStatus('sprint-1', 'active')
-  for (const task of project.tasks.filter(item => item.sprintId === 'sprint-1')) task.status = 'review'
-  setStatus('sprint-1', 'review')
+  for (const task of project.tasks.filter(item => item.sprintId === 'sprint-1')) task.status = 'done'
   setStatus('sprint-1', 'done')
   assert.equal(setStatus('sprint-2', 'active').status, 'active')
-  assert.throws(() => setStatus('sprint-1', 'planned'), /верните последующие/)
+  assert.throws(() => setStatus('sprint-1', 'active'), /завершите текущий/)
 })
 
 test('проект можно завершить только после выполнения задач спринтов и задач вне спринтов', () => {
@@ -318,4 +282,19 @@ test('сохранённый проект D&M очищается от чужих
   assert.deepEqual(lab.memberIds, ['pr'])
   const corrected = structuredClone(state)
   assert.deepEqual(prepareState(state), corrected)
+})
+
+
+test('тимлид планирует задачу из бэклога, архивирует выполненную задачу и может восстановить её', () => {
+  const state = demoState()
+  const project = state.workspaces.find(item => item.id === 'pr-workshop')
+  const act = (actorId, type, fields) => applyAction(state, actorId, { type, workspaceId: project.id, ...fields })
+  assert.throws(() => act('ivan', 'assignBacklogTask', { taskId: 'task-5', sprintId: 'workshop-sprint-4' }), /тимлиду/)
+  assert.equal(act('katya', 'assignBacklogTask', { taskId: 'task-5', sprintId: 'workshop-sprint-4' }).sprintId, 'workshop-sprint-4')
+  assert.throws(() => act('katya', 'archiveTask', { taskId: 'task-1' }), /выполненную/)
+  assert.ok(act('katya', 'archiveTask', { taskId: 'task-4' }).archivedAt)
+  assert.equal(act('katya', 'restoreTask', { taskId: 'task-4' }).archivedAt, null)
+  assert.deepEqual(project.history.slice(0, 3).map(item => item.label), [
+    'Задача возвращена из архива', 'Задача перемещена в архив', 'Задача добавлена в спринт',
+  ])
 })
