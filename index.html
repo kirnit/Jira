@@ -10,11 +10,19 @@
   <link rel="stylesheet" href="/src/project-editors.css">
   <script defer src="/vendor/gsap.min.js"></script>
   <script type="module" src="/src/app.js"></script>
+  <script type="module" src="/src/mascot.js"></script>
 </head>
 <body>
   <header class="masthead">
     <div class="masthead-inner">
-      <a class="brand" href="#/" aria-label="Data Science Club — главная"><span>Data Science Club</span><img src="/assets/club-cat.png?v=academic" alt="" width="108" height="108"></a>
+      <div class="brand">
+        <a class="brand-title" href="#/" aria-label="Data Science Club — главная">Data Science Club</a>
+        <button class="club-mascot" type="button" aria-label="Поиграть с котом DSC">
+          <img src="/assets/club-cat-idle.png" alt="" width="108" height="108">
+          <canvas width="108" height="108" aria-hidden="true"></canvas>
+        </button>
+        <span class="sr-only mascot-status" role="status"></span>
+      </div>
       <button type="button" class="main-menu-toggle" aria-label="Меню" aria-expanded="false" aria-controls="site-drawer">
         <span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span>
       </button>

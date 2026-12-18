@@ -28,8 +28,12 @@ button { color: inherit; }
 .masthead { color: #fff8f1; background: var(--black); }
 .masthead-inner { position: relative; max-width: 1460px; margin: auto; padding: 20px clamp(16px, 4vw, 56px) 0; }
 .brand { display: inline-flex; align-items: center; gap: clamp(8px, 1.8vw, 24px); max-width: calc(100% - 48px); min-height: 100px; padding: 0 0 8px; }
-.brand span { font-size: clamp(2.15rem, 6vw, 5.2rem); font-weight: 850; letter-spacing: -.077em; line-height: .96; }
-.brand img { flex: 0 0 auto; width: clamp(54px, 8.5vw, 108px); height: auto; aspect-ratio: 1; object-fit: contain; }
+.brand-title { font-size: clamp(2.15rem, 6vw, 5.2rem); font-weight: 850; letter-spacing: -.077em; line-height: .96; }
+.club-mascot { position: relative; flex: 0 0 auto; width: clamp(54px, 8.5vw, 108px); aspect-ratio: 1; border: 0; padding: 0; background: transparent; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.club-mascot img, .club-mascot canvas { display: block; width: 100%; height: auto; }
+.club-mascot canvas { position: absolute; inset: 0; pointer-events: none; visibility: hidden; }
+.club-mascot[data-ready="true"] img { visibility: hidden; }
+.club-mascot[data-ready="true"] canvas { visibility: visible; }
 #navigation { position: relative; display: flex; justify-content: center; gap: clamp(12px, 4vw, 60px); margin-top: 7px; }
 #navigation[hidden] { display: block; min-height: 10px; }
 #navigation a { padding: 10px 6px 14px; color: #e8dfd7; font-size: .98rem; font-weight: 650; text-align: center; }

@@ -9,13 +9,18 @@ const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/src/app.js', ['src/app.js', 'text/javascript']],
   ['/src/interactions.js', ['src/interactions.js', 'text/javascript']],
+  ['/src/mascot.js', ['src/mascot.js', 'text/javascript']],
+  ['/vendor/rive-canvas.mjs', ['node_modules/@rive-app/canvas-advanced-single/canvas_advanced_single.mjs', 'text/javascript']],
   ['/vendor/gsap.min.js', ['node_modules/gsap/dist/gsap.min.js', 'text/javascript']],
   ['/src/board.js', ['src/board.js', 'text/javascript']],
   ['/src/demo.js', ['src/demo.js', 'text/javascript']],
   ['/src/styles.css', ['src/styles.css', 'text/css']],
   ['/src/project-editors.css', ['src/project-editors.css', 'text/css']],
-  ['/assets/club-cat.png', ['assets/club-cat.png', 'image/png']],
+  ['/assets/club-cat-idle.png', ['assets/club-cat-idle.png', 'image/png']],
+  ['/assets/club-cat.riv', ['assets/club-cat.riv', 'application/octet-stream']],
 ])
+
+const pageSecurity = "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 const port = Number(process.env.PORT ?? 3000)
 const materialsPath = process.env.DSC_MATERIALS_DB ?? fileURLToPath(new URL('./.data/materials.sqlite', import.meta.url))
@@ -50,9 +55,9 @@ createServer(async (request, response) => {
   try {
     const body = isEditor ? await loadEditorBundle() : await readFile(new URL(file, import.meta.url))
     response.writeHead(200, {
-      'Content-Type': type.startsWith('image/') ? type : type + '; charset=utf-8',
+      'Content-Type': type.startsWith('image/') || type === 'application/octet-stream' ? type : type + '; charset=utf-8',
       'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+      'Content-Security-Policy': path === '/' ? pageSecurity + "; script-src 'self' 'wasm-unsafe-eval'" : pageSecurity,
     }).end(request.method === 'HEAD' ? undefined : body)
   } catch {
     response.writeHead(500).end('Ошибка чтения файла')

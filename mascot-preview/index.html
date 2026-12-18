@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Кот DSC · Предпросмотр</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/preview.css">
+  <script defer src="/gsap.min.js"></script>
+  <script type="module" src="/preview.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="club">Data Science Club</p>
+      <h1>Кот DSC</h1>
+    </header>
+    <div class="workspace">
+      <section class="player" aria-label="Предпросмотр анимации">
+        <button type="button" class="stage" id="random" aria-label="Сыграть случайную реакцию" disabled>
+          <canvas width="520" height="570" aria-hidden="true"></canvas>
+        </button>
+        <div class="transport">
+          <div class="transport-heading">
+            <output id="playing" aria-live="polite">Загрузка Rive…</output>
+            <span id="time">0.00 с</span>
+          </div>
+          <input id="seek" type="range" min="0" max="1" value="0" step="0.001" aria-label="Кадр реакции" disabled>
+          <div class="transport-actions">
+            <button type="button" id="play" disabled>Случайная реакция</button>
+            <button type="button" id="idle" disabled>В покой</button>
+          </div>
+        </div>
+      </section>
+      <section class="reactions" aria-labelledby="reactions-heading">
+        <h2 id="reactions-heading">Реакции</h2>
+        <div id="reaction-list"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

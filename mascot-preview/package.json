@@ -1,0 +1,8 @@
+{
+  "name": "dsc-mascot-preview",
+  "private": true,
+  "scripts": { "start": "node server.mjs" },
+  "dependencies": {
+    "@rive-app/canvas-advanced-single": "2.61.0"
+  }
+}

@@ -1,0 +1,40 @@
+:root {
+  color-scheme: dark;
+  color: #fff3e6;
+  background: #191512;
+  font: 16px/1.5 system-ui, sans-serif;
+  --muted: #c3ad99;
+  --line: #604535;
+  --orange: #ffa659;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { width: min(1050px, 100% - 32px); margin: clamp(24px, 5vw, 64px) auto; }
+header { margin-bottom: 24px; }
+.club { color: var(--orange); font-size: .85rem; margin: 0 0 2px; }
+h1 { margin: 0; font-size: clamp(2.2rem, 6vw, 4.5rem); line-height: 1.05; letter-spacing: -.05em; }
+h2 { font-size: 1.12rem; margin: 0 0 10px; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 290px); gap: 20px; align-items: start; }
+.player { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #231b16; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--orange); outline-offset: -3px; }
+button:disabled, input:disabled { cursor: default; opacity: .68; }
+.stage { padding: 0; border: 0; display: grid; place-items: center; width: 100%; background: #211a15; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.stage canvas { width: min(100%, 470px); height: auto; display: block; }
+.stage:disabled { opacity: 1; }
+.transport { border-top: 1px solid var(--line); padding: 14px 18px; display: grid; gap: 8px; }
+.transport-heading, .transport-actions { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+#time { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+input { width: 100%; margin: 0; accent-color: var(--orange); }
+.transport-actions button, .reactions button {
+  border-radius: 7px; padding: 9px 13px; border: 1px solid var(--line); background: #2b211a;
+}
+.transport-actions button:hover:not(:disabled), .reactions button:hover:not(:disabled) { background: #3d2c20; }
+.reactions button { display: block; margin-bottom: 6px; width: 100%; text-align: left; }
+.reactions button[aria-pressed="true"], #play { color: #21150c; border-color: var(--orange); background: var(--orange); }
+#play:hover:not(:disabled) { color: #21150c; background: #ffba7c; }
+@media (max-width: 700px) {
+  .workspace { grid-template-columns: 1fr; }
+  #reaction-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .reactions button { margin: 0; }
+}
